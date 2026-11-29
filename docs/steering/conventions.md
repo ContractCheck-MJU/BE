@@ -18,7 +18,7 @@
 
 - 현재 회원은 문자열이 아니라 `UserId`(`domain`, 양수 `long` 값 객체)로 주고받는다. 서비스·저장소 메서드와 도메인 `record`의 소유자 필드(`owner`)는 모두 `UserId`다.
 - 인증 주체 이름(users.id 문자열, `spring_session.principal_name`과 같은 값)을 `UserId`로 바꾸는 곳은 `CurrentUser.userId(authentication)` 한 군데다. 숫자가 아닌 주체는 401이다. 컨트롤러는 이 값을 서비스에 그대로 넘긴다.
-- 세션 저장소 조회나 결제 `customerKey`처럼 문자열이 필요한 경계에서만 `UserId.principalName()`으로 되돌린다.
+- 세션 저장소 조회처럼 문자열이 필요한 경계에서만 `UserId.principalName()`으로 되돌린다. 결제 `customerKey`는 토스가 2자 이상만 받아 `PaymentOrder.customerKeyOf`(`user_` + 회원 ID)로 만든다.
 
 ## 빈과 롬복
 

@@ -90,7 +90,7 @@ class PaymentRestControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.amount").value(4900))
                 .andExpect(jsonPath("$.orderName").value("분석 5회"))
-                .andExpect(jsonPath("$.customerKey").value(username()))
+                .andExpect(jsonPath("$.customerKey").value("user_" + username()))
                 .andExpect(jsonPath("$.orderId").isNotEmpty())
                 .andExpect(header().string("Location", org.hamcrest.Matchers.startsWith("/api/v1/payments/orders/")));
     }
