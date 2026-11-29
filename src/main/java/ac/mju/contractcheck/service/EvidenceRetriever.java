@@ -1,8 +1,13 @@
 package ac.mju.contractcheck.service;
 
+import ac.mju.contractcheck.domain.CitationDocument;
 import ac.mju.contractcheck.domain.EvidenceHit;
 import ac.mju.contractcheck.repository.EvidenceRepository;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.document.Document;
@@ -55,6 +60,12 @@ public class EvidenceRetriever implements DocumentRetriever {
     /** 분석 때 저장한 조항 임베딩으로 찾는다. 임베딩을 다시 만들지 않아 추론 서버가 없어도 된다. 임베딩이 없는 조항이면 빈 목록이다. */
     public List<EvidenceHit> searchByClause(long clauseId, int limit) {
         return evidence.findSimilarToClause(clauseId, limit);
+    }
+
+    /** 인용한 문서의 제목·번호·본문을 문서 id로 찾는다. */
+    public Map<Long, CitationDocument> documents(@NonNull Collection<Long> documentIds) {
+        return evidence.findDocuments(documentIds).stream()
+                .collect(Collectors.toMap(CitationDocument::documentId, Function.identity()));
     }
 
     static Document toDocument(EvidenceHit hit) {

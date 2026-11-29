@@ -1,6 +1,8 @@
 package ac.mju.contractcheck.repository;
 
+import ac.mju.contractcheck.domain.CitationDocument;
 import ac.mju.contractcheck.domain.EvidenceHit;
+import java.util.Collection;
 import java.util.List;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -75,6 +77,22 @@ public class EvidenceRepository {
                         """)
                 .param("clauseId", clauseId)
                 .param("limit", limit));
+    }
+
+    /** 인용에 표시할 문서를 한 번에 읽는다. 지워진 문서는 결과에 없다. 법령·판례는 공개 자료라 소유자 확인이 없다. */
+    public @NonNull List<CitationDocument> findDocuments(@NonNull Collection<Long> documentIds) {
+        if (documentIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("SELECT id, title, ref, url, content FROM legal_documents WHERE id IN (:ids)")
+                .param("ids", documentIds)
+                .query((rs, rowNumber) -> new CitationDocument(
+                        rs.getLong("id"),
+                        rs.getString("title") == null ? "" : rs.getString("title"),
+                        rs.getString("ref") == null ? "" : rs.getString("ref"),
+                        rs.getString("url") == null ? "" : rs.getString("url"),
+                        rs.getString("content") == null ? "" : rs.getString("content")))
+                .list();
     }
 
     private static List<EvidenceHit> mapHits(JdbcClient.StatementSpec spec) {

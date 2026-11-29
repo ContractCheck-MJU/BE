@@ -38,12 +38,16 @@ public class ExplanationRestController {
         Explanation explanation = explanations.create(
                 currentUser.userId(authentication), id, request == null ? null : request.tone());
         return ResponseEntity.created(java.net.URI.create("/api/v1/explanations/" + explanation.id()))
-                .body(ExplanationResponse.from(explanation));
+                .body(respond(explanation));
     }
 
     /** FR-EXP-02 근거 첨부, FR-EXP-03 수정 문구 제안 */
     @GetMapping("/api/v1/explanations/{id}")
     public ExplanationResponse get(Authentication authentication, @PathVariable long id) {
-        return ExplanationResponse.from(explanations.get(currentUser.userId(authentication), id));
+        return respond(explanations.get(currentUser.userId(authentication), id));
+    }
+
+    private ExplanationResponse respond(Explanation explanation) {
+        return ExplanationResponse.from(explanation, explanations.citationDocuments(explanation));
     }
 }
