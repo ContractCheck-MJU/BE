@@ -508,7 +508,7 @@ paths:
   "POST /api/v1/payments/orders":
     tag: payments
     summary: 결제 주문 생성
-    description: 상품 ID로 주문을 만들고 201을 반환한다. 금액은 서버에 저장된 상품 가격이며 클라이언트가 보낸 금액은 무시한다. 없는 상품이나 비활성 상품은 404(PRODUCT_NOT_FOUND)다. 주문 상태는 READY이며, customerKey는 현재 로그인 사용자 이름이다. Location 헤더는 /api/v1/payments/orders/{orderId}다.
+    description: 상품 ID로 주문을 만들고 201을 반환한다. 금액은 서버에 저장된 상품 가격이며 클라이언트가 보낸 금액은 무시한다. 없는 상품이나 비활성 상품은 404(PRODUCT_NOT_FOUND)다. 주문 상태는 READY이며, customerKey는 토스 결제창용 고객 키로 "user_" 뒤에 회원 ID를 붙인 값이다(토스는 2~50자만 받는다). Location 헤더는 /api/v1/payments/orders/{orderId}다.
     auth: login
     requestBody: 구매할 상품 ID(productId)
     responses:
@@ -795,7 +795,7 @@ schemas:
     orderId: 주문 ID
     amount: 결제 금액
     orderName: 주문명
-    customerKey: 고객 키(현재는 로그인 사용자 이름)
+    customerKey: 토스 고객 키("user_" + 회원 ID)
   ConfirmedPayment:
     paymentId: 결제 ID
     status: 결제 상태

@@ -52,7 +52,7 @@ public class PaymentRestController {
     public ResponseEntity<PaymentOrder> order(Authentication authentication, @RequestBody PaymentOrderRequest request) {
         Payment payment = payments.order(currentUser.userId(authentication), request.productId());
         return ResponseEntity.created(java.net.URI.create("/api/v1/payments/orders/" + payment.orderId()))
-                .body(new PaymentOrder(payment.orderId(), payment.amount(), payment.orderName(), payment.owner().principalName()));
+                .body(new PaymentOrder(payment.orderId(), payment.amount(), payment.orderName(), PaymentOrder.customerKeyOf(payment.owner())));
     }
 
     /** FR-PAY-02 결제 승인 */
