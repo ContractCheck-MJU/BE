@@ -18,8 +18,11 @@ import ac.mju.contractcheck.repository.AnalysisRepository;
 import ac.mju.contractcheck.repository.ClauseRepository;
 import ac.mju.contractcheck.repository.ExplanationRepository;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -67,7 +70,8 @@ public class ExplanationService {
      *   <li>조항이 본인 계약의 것이어야 한다. 아니면 404 CLAUSE_NOT_FOUND(존재 여부 비공개).</li>
      *   <li>계약이 분석을 마친 적이 있어야 한다. 아니면 409 ANALYSIS_REQUIRED(TC-EXP-008).</li>
      *   <li>같은 조항은 최초 1회 + 재생성 3회까지다. 넘으면 429 REGENERATE_LIMIT(TC-EXP-010).</li>
-     *   <li>근거는 분석 때 저장한 조항 임베딩으로 legal_chunks Top-5를 찾고, 근거 임계값(RiskPolicy) 이상만 쓴다.</li>
+     *   <li>근거는 분석 때 저장한 조항 임베딩으로 legal_chunks Top-5를 찾고, 근거 임계값(RiskPolicy) 이상만 쓴다.
+     *       도구 호출을 지원하는 모델(Gemini)은 search_law로 법령·판례를 더 검색하며, 같은 임계값을 적용한다.</li>
      *   <li>조항은 마스킹한 본문만 Claude에 보낸다. Claude 호출은 트랜잭션 밖이고, 시간 초과면 504 LLM_TIMEOUT(TC-EXP-013).</li>
      *   <li>설명과 인용은 한 트랜잭션으로 저장한다. 계약·분석 상태는 바꾸지 않는다.</li>
      * </ol>
@@ -99,14 +103,38 @@ public class ExplanationService {
                 risk.map(RiskResult::riskType).orElse(""),
                 evidence);
 
-        ExplanationDraft draft = llm.explain(context);
+        List<EvidenceHit> searched = new ArrayList<>();
+        ExplanationDraft draft = llm.explain(context, (query, docType) -> {
+            List<EvidenceHit> hits = searchEvidence(query, docType);
+            searched.addAll(hits);
+            return hits;
+        });
+        // 처음에 넣은 근거와 모델이 검색한 근거를 모두 인용으로 남긴다. 인용은 유사도가 높은 순이다.
+        List<EvidenceHit> used = Stream.concat(evidence.stream(), searched.stream())
+                .sorted(Comparator.comparingDouble(EvidenceHit::similarity).reversed())
+                .toList();
 
         Explanation saved = transaction.execute(status -> explanations.save(new Explanation(
                 0, clauseId, owner, draft.text(), draft.suggestion(), draft.llmModel(), draft.promptVersion(),
-                Instant.now(), ExplanationCitation.fromEvidence(evidence))));
+                Instant.now(), ExplanationCitation.fromEvidence(used))));
         log.info("설명 생성 explanationId={} clauseId={} owner={} citations={}",
                 saved.id(), clauseId, owner, saved.citations().size());
         return saved;
+    }
+
+    /**
+     * 모델의 검색 도구 호출. 검색어도 마스킹한 뒤 임베딩하고 근거 임계값 미만은 뺀다.
+     * 검색이 실패해도(추론 서버 장애 등) 설명 생성은 처음에 찾은 근거로 이어 가도록 빈 목록을 돌려준다.
+     */
+    private List<EvidenceHit> searchEvidence(String query, String docType) {
+        try {
+            return evidenceRetriever.search(masking.mask(query), docType, EvidenceRetriever.DEFAULT_LIMIT).stream()
+                    .filter(hit -> hit.similarity() >= riskPolicy.evidenceScoreThreshold())
+                    .toList();
+        } catch (RuntimeException exception) {
+            log.warn("법령 검색 실패 type={}", exception.getClass().getSimpleName());
+            return List.of();
+        }
     }
 
     /**

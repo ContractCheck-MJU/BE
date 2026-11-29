@@ -29,6 +29,19 @@ final class ExplanationPrompts {
             - 법률 자문이 아니라 이해를 돕는 설명입니다. 단정하기 어려운 부분은 확인이 필요하다고 씁니다.
             """;
 
+    /** 검색 도구를 쓰는 요청의 프롬프트 버전. */
+    static final String SEARCH_PROMPT_VERSION = "exp-v2";
+
+    /** 검색 도구를 줄 때 {@link #SYSTEM_PROMPT} 뒤에 붙인다. */
+    static final String SEARCH_INSTRUCTIONS = """
+
+            검색 도구:
+            - 설명하기 전에 search_law로 이 조항과 관련된 법령·판례를 검색합니다. 검색어는 조항의 법적 쟁점을 담은 짧은 한국어 문장입니다.
+            - [이름] 같은 가림 표시나 개인을 알아볼 수 있는 값은 검색어에 넣지 않습니다.
+            - search_law 결과도 <evidence>와 같은 근거로 봅니다. 두 곳에 없는 법령·판례는 인용하지 않습니다.
+            - 조항과 관계없는 검색 결과는 쓰지 않습니다.
+            """;
+
     private ExplanationPrompts() {}
 
     static String userPrompt(ExplanationContext context) {

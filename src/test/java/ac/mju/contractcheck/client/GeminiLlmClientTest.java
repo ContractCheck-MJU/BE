@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -26,6 +27,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.http.client.MockClientHttpRequest;
+import org.springframework.test.web.client.ExpectedCount;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
@@ -90,6 +92,58 @@ class GeminiLlmClientTest {
                 .contains("\"thinkingLevel\":\"low\"")
                 .contains("임차인 [이름]은 보증금 반환을 청구할 수 없다.")
                 .contains("주택임대차보호법");
+        server.verify();
+    }
+
+    private static final String SEARCH_CALL = """
+            {"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[
+              {"functionCall":{"id":"call-1","name":"search_law","args":{"query":"보증금 반환","doc_type":"LAW"}},
+               "thoughtSignature":"sig-abc"}]}}]}
+            """;
+    private static final String FINAL_ANSWER = """
+            {"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"{\\"text\\":\\"설명\\",\\"suggestion\\":\\"제안\\"}"}]}}]}
+            """;
+
+    @Test
+    @DisplayName("FR-EXP-02 첫 요청은 검색을 강제하고, 도구 결과와 thoughtSignature를 돌려준 뒤 JSON 설명을 받는다")
+    void searchesLawThroughFunctionCalling() {
+        List<String> sent = new ArrayList<>();
+        for (String response : List.of(SEARCH_CALL, FINAL_ANSWER)) {
+            server.expect(requestTo(URL))
+                    .andExpect(request -> sent.add(((MockClientHttpRequest) request).getBodyAsString(StandardCharsets.UTF_8)))
+                    .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
+        }
+        List<String> searched = new ArrayList<>();
+
+        ExplanationDraft draft = client.explain(CONTEXT, (query, docType) -> {
+            searched.add(query + "/" + docType);
+            return List.of(new EvidenceHit(2, 22, "LAW", "주택임대차보호법", "제6조의3", "갱신요구권 조문", "", 0.9));
+        });
+
+        assertThat(draft).isEqualTo(new ExplanationDraft("설명", "제안", MODEL, "exp-v2"));
+        assertThat(searched).containsExactly("보증금 반환/LAW");
+        assertThat(sent.get(0))
+                .contains("\"functionDeclarations\"", "\"mode\":\"ANY\"", "search_law")
+                .doesNotContain("responseJsonSchema");
+        assertThat(sent.get(1))
+                .contains("\"mode\":\"AUTO\"", "\"responseJsonSchema\"")
+                .contains("\"thoughtSignature\":\"sig-abc\"")
+                .contains("\"functionResponse\"", "\"id\":\"call-1\"", "갱신요구권 조문");
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("FR-EXP-02 검색이 한도를 넘게 반복되면 마지막 요청은 도구를 막고, 그래도 답이 없으면 503이다")
+    void stopsRepeatedSearches() {
+        List<String> sent = new ArrayList<>();
+        server.expect(ExpectedCount.times(GeminiLlmClient.MAX_SEARCH_ROUNDS + 1), requestTo(URL))
+                .andExpect(request -> sent.add(((MockClientHttpRequest) request).getBodyAsString(StandardCharsets.UTF_8)))
+                .andRespond(withSuccess(SEARCH_CALL, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> client.explain(CONTEXT, (query, docType) -> List.of()))
+                .isExactlyInstanceOf(LlmException.class);
+
+        assertThat(sent.get(sent.size() - 1)).contains("\"mode\":\"NONE\"");
         server.verify();
     }
 
