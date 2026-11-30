@@ -75,6 +75,21 @@ class TossPaymentGatewayClientTest {
     }
 
     @Test
+    @DisplayName("FR-PAY-03 주문 번호로 결제를 조회하고, 오류 응답은 PAYMENT_GATEWAY_ERROR다")
+    void findsPaymentByOrderId() {
+        server.expect(requestTo(BASE_URL + "/v1/payments/orders/order-1234"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(SUCCESS_BODY, MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE_URL + "/v1/payments/orders/order-1234"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"code\":\"NOT_FOUND_PAYMENT\"}"));
+
+        assertThat(client.find("order-1234").status()).isEqualTo("DONE");
+        assertThatThrownBy(() -> client.find("order-1234")).isInstanceOf(PaymentGatewayException.class);
+        server.verify();
+    }
+
+    @Test
     @DisplayName("FR-PAY-02 토스가 카드사 거절 등으로 4xx를 돌려주면 PAYMENT_REJECTED(422)이고 토스 오류 코드를 providerCode로 담는다")
     void clientErrorBecomesRejection() {
         server.expect(requestTo(CONFIRM_URL)).andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)

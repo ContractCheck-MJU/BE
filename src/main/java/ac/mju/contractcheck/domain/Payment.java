@@ -34,6 +34,12 @@ public record Payment(
         return new Payment(id, owner, productId, orderId, orderName, amount, creditsAdded, status, paymentKey, method, approvedAt);
     }
 
+    /** 가상계좌가 발급되어 입금을 기다리는 결제. 승인 시각은 입금이 확인될 때 정한다. */
+    public Payment waitingForDeposit(String paymentKey, String method) {
+        return new Payment(id, owner, productId, orderId, orderName, amount, creditsAdded,
+                PaymentStatus.WAITING_FOR_DEPOSIT, paymentKey, method, null);
+    }
+
     /** 토스 승인 결과를 반영한 DONE 결제. */
     public Payment confirmed(String paymentKey, String method, Instant approvedAt) {
         return new Payment(id, owner, productId, orderId, orderName, amount, creditsAdded,

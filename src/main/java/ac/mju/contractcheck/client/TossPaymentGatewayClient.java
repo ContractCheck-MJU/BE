@@ -29,7 +29,7 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>Idempotency-Key는 결제 키로 만든다(같은 결제 키를 다시 보내면 토스가 같은 결과를 돌려주고, 새 결제 키는 새 요청이 된다).
  * 로그에는 주문 번호와 상태 코드만 남기고 결제 키·시크릿 키·응답 본문은 남기지 않는다.
  *
- * <p>TODO(FR-PAY-03·04): 결제 조회(GET /v1/payments/{paymentKey})와 취소(POST /v1/payments/{paymentKey}/cancel).
+ * <p>TODO(FR-PAY-04): 취소(POST /v1/payments/{paymentKey}/cancel).
  */
 @Slf4j
 @Component
@@ -37,6 +37,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class TossPaymentGatewayClient implements PaymentGatewayClient {
 
     private static final String CONFIRM_PATH = "/v1/payments/confirm";
+    private static final String ORDER_PATH = "/v1/payments/orders/{orderId}";
     /** 우리 쪽 키 설정이 틀렸을 때 토스가 돌려주는 코드. 사용자의 결제 문제가 아니라 서버 문제라 502로 본다. */
     private static final Set<String> KEY_ERROR_CODES = Set.of("UNAUTHORIZED_KEY", "INVALID_API_KEY");
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -70,6 +71,26 @@ public class TossPaymentGatewayClient implements PaymentGatewayClient {
             return toPayment(response, orderId);
         }
         throw toFailure(response, orderId);
+    }
+
+    @Override
+    public GatewayPayment find(String orderId) {
+        Response response;
+        try {
+            response = restClient.get()
+                    .uri(ORDER_PATH, orderId)
+                    .header("Authorization", authorization)
+                    .exchange((request, result) -> new Response(result.getStatusCode().value(), result.bodyTo(String.class)));
+        } catch (ResourceAccessException exception) {
+            throw translate(exception, orderId);
+        }
+        if (response.status() / 100 == 2) {
+            return toPayment(response, orderId);
+        }
+        String code = errorCode(response.body());
+        log.warn("토스 결제 조회 실패 orderId={} status={} providerCode={}", orderId, response.status(), code);
+        throw PaymentGatewayException.withResponse(
+                "토스 결제를 조회하지 못했습니다. status=" + response.status() + " code=" + code, response.status(), asJson(response.body()));
     }
 
     private static PaymentGatewayException translate(ResourceAccessException exception, String orderId) {

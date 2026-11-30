@@ -538,14 +538,14 @@ paths:
     tag: payments
     summary: 결제 승인
     description: |
-      토스 결제를 승인하고 유료 이용권을 지급한다. 토스를 부르기 전에 금액이 주문 금액과 같은지(AMOUNT_MISMATCH), 내 주문인지(ORDER_NOT_FOUND),
+      토스 결제를 승인하고 유료 이용권을 지급한다. 무통장입금(가상계좌)이면 status=WAITING_FOR_DEPOSIT, creditsAdded=0과 입금할 계좌(virtualAccount[bankCode, accountNumber, dueDate])를 돌려주고, 이용권은 입금이 확인된 뒤에 지급한다. 토스를 부르기 전에 금액이 주문 금액과 같은지(AMOUNT_MISMATCH), 내 주문인지(ORDER_NOT_FOUND),
       아직 승인 전인지(ALREADY_CONFIRMED)를 확인하고, 같은 주문의 동시 승인은 한 요청만 통과한다. 승인에 성공하면 한 트랜잭션에서
       결제를 DONE으로 저장하고 GRANT 원장과 함께 유료 이용권을 지급한다. 토스가 거절하면 422(주문은 FAILED), 토스 장애·시간 초과이면 502·504(주문은 READY로 돌아가 다시 승인할 수 있다).
       토스 시크릿 키(TOSS_SECRET_KEY)가 없으면 502다.
     auth: login
     requestBody: paymentKey, orderId, amount
     responses:
-      "200": 결제 ID, 상태(DONE), 지급한 이용권 횟수
+      "200": 결제 ID, 상태(DONE 또는 WAITING_FOR_DEPOSIT), 지급한 이용권 횟수, 입금 대기면 virtualAccount
       "400": 필수 값 누락(VALIDATION_ERROR) 또는 주문 금액과 다름(AMOUNT_MISMATCH)
       "401": 로그인되어 있지 않음
       "404": 주문을 찾을 수 없음(ORDER_NOT_FOUND). 타인의 주문도 같다.
@@ -558,17 +558,21 @@ paths:
     tag: payments
     summary: 토스 결제 웹훅
     description: |
-      토스 웹훅을 받아 결제 상태를 반영한다. CSRF 검증을 하지 않으며 로그인하지 않아도 호출할 수 있다.
-      대상 결제가 없으면 경고만 남기고, 어느 경우든 200을 반환한다. data.paymentKey로 결제를 찾는다. 서명 검증과 결제 조회 API 재검증은 아직 없다(FR-PAY-03).
+      토스 웹훅을 받는다. CSRF 검증을 하지 않으며 로그인하지 않아도 호출할 수 있다.
+      가상계좌 입금 이벤트(DEPOSIT_CALLBACK: orderId, secret, status)는 secret이 승인 응답의 값과 같을 때만 토스에 주문을 다시 조회하고, 조회 결과가 DONE이고 주문 번호·금액이 같으면 이용권을 한 번 지급한다. 본문의 status는 믿지 않는다. secret이 다르면 403(FORBIDDEN), 없는 주문은 200, 토스 조회에 실패하면 502·504로 응답해 토스가 다시 보내게 한다.
+      그 밖의 이벤트(eventType과 data)는 검증 방법이 없어 상태를 바꾸지 않고 200을 반환한다(FR-PAY-03).
     auth: public
-    requestBody: eventType과 data(paymentKey, status)
+    requestBody: 가상계좌 입금은 orderId, secret, status. 그 밖에는 eventType과 data(paymentKey, status)
     responses:
       "200": 수신 완료(본문 없음)
+      "403": 가상계좌 입금 이벤트의 secret이 다름(FORBIDDEN)
+      "502": 토스 조회 실패
+      "504": 토스 응답 지연
 
   "GET /api/v1/payments":
     tag: payments
     summary: 내 결제 내역
-    description: 로그인한 사용자의 결제 목록을 반환한다. page를 받지만, 현재 구현은 전체 목록을 반환하고 요청한 page 값만 응답에 싣는다.
+    description: 로그인한 사용자의 결제 목록(paymentId, orderId, amount, status, orderName, method, approvedAt, virtualAccount)을 반환한다. 입금 대기 결제는 반환하기 전에 토스에 조회해 상태를 맞춘다. page를 받지만, 현재 구현은 전체 목록을 반환하고 요청한 page 값만 응답에 싣는다.
     auth: login
     params:
       - name: page
@@ -581,7 +585,7 @@ paths:
   "POST /api/v1/payments/{id}/cancel":
     tag: payments
     summary: 결제 취소
-    description: 본인 소유의 결제를 CANCELED로 바꾸고 상태와 요청 reason을 반환한다. reason이 없으면 빈 문자열이다. 결제가 없으면 404다.
+    description: 본인 소유의 결제를 CANCELED로 바꾸고 상태와 요청 reason을 반환한다. reason이 없으면 빈 문자열이다. 결제가 없으면 404다. 무통장입금(가상계좌) 결제는 409(CANCEL_NOT_SUPPORTED)다.
     auth: login
     requestBody: 취소 사유(reason)
     params:
@@ -592,6 +596,7 @@ paths:
       "200": 취소 상태와 사유
       "401": 로그인되어 있지 않음
       "404": 결제를 찾을 수 없음
+      "409": 무통장입금 결제(CANCEL_NOT_SUPPORTED)
 
   "GET /api/v1/precedents/search":
     tag: precedents
@@ -817,12 +822,17 @@ schemas:
   ConfirmedPayment:
     paymentId: 결제 ID
     status: 결제 상태
-    creditsAdded: 적립된 크레딧
+    creditsAdded: 적립된 크레딧. 입금 대기면 0
+    virtualAccount: 입금할 계좌(bankCode, accountNumber, dueDate). 입금 대기가 아니면 null
   PaymentItem:
     paymentId: 결제 ID
     orderId: 주문 ID
     amount: 결제 금액
     status: 결제 상태
+    orderName: 주문명
+    method: 결제 수단. 승인 전에는 빈 문자열
+    approvedAt: 승인(입금 확인) 시각. 없으면 null
+    virtualAccount: 입금할 계좌(bankCode, accountNumber, dueDate). 입금 대기가 아니면 null
   CanceledPayment:
     status: 결제 상태(취소 후 CANCELED)
     reason: 취소 사유. 없으면 빈 문자열
@@ -835,6 +845,9 @@ schemas:
   PaymentWebhookRequest:
     eventType: 웹훅 이벤트 유형
     data: 결제 키와 상태
+    orderId: 가상계좌 입금 이벤트의 주문 ID
+    secret: 가상계좌 입금 이벤트의 검증값
+    status: 가상계좌 입금 이벤트의 상태(믿지 않고 다시 조회)
   PaymentWebhookData:
     paymentKey: 결제 키. 현재 구현은 이 값으로 주문을 찾는다
     status: 결제 상태

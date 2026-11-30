@@ -86,6 +86,21 @@ public class PaymentRepository {
         return payments.findByPaymentKey(paymentKey).map(this::toPayment);
     }
 
+    /** 소유자 없이 주문 번호로 찾는다. 로그인 세션이 없는 토스 웹훅 전용이며, 비밀값을 확인하기 전에는 결과로 아무것도 바꾸지 않는다. */
+    public @NonNull Optional<Payment> findByOrderId(String orderId) {
+        return payments.findByOrderId(orderId).map(this::toPayment);
+    }
+
+    /** 해당 상태의 결제를 오래된 순으로 돌려준다. */
+    public @NonNull List<Payment> findByStatus(@NonNull PaymentStatus status) {
+        return payments.findByStatusOrderByIdAsc(status.name()).stream().map(this::toPayment).toList();
+    }
+
+    /** 저장해 둔 토스 승인 응답 원문. 없으면 비어 있다. 비밀값·결제 수단 정보가 있어 로그에 남기지 않는다. */
+    public @NonNull Optional<String> findRaw(long paymentId) {
+        return payments.findById(paymentId).map(PaymentEntity::getRaw);
+    }
+
     public @NonNull List<Payment> findByOwner(UserId owner) {
         return payments.findByUserIdOrderByIdDesc(owner.value()).stream().map(this::toPayment).toList();
     }
