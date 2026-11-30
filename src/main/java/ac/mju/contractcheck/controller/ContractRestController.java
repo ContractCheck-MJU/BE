@@ -2,6 +2,7 @@ package ac.mju.contractcheck.controller;
 
 import ac.mju.contractcheck.domain.Contract;
 import ac.mju.contractcheck.domain.PageSlice;
+import ac.mju.contractcheck.domain.UserId;
 import ac.mju.contractcheck.dto.contract.ContractDetail;
 import ac.mju.contractcheck.dto.contract.ContractItem;
 import ac.mju.contractcheck.dto.contract.ContractPage;
@@ -64,7 +65,9 @@ public class ContractRestController {
     /** FR-UPL-01 계약서 업로드 */
     @GetMapping("/api/v1/contracts/{id}")
     public ContractDetail detail(Authentication authentication, @PathVariable long id) {
-        return ContractDetail.from(contracts.get(currentUser.userId(authentication), id));
+        UserId owner = currentUser.userId(authentication);
+        Contract contract = contracts.get(owner, id);
+        return ContractDetail.from(contract, contracts.latestAnalysisId(owner, id).orElse(null));
     }
 
     /**

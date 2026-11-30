@@ -1,6 +1,7 @@
 package ac.mju.contractcheck.service;
 
 import ac.mju.contractcheck.client.StorageClient;
+import ac.mju.contractcheck.domain.Analysis;
 import ac.mju.contractcheck.domain.Contract;
 import ac.mju.contractcheck.domain.enums.ContractFileType;
 import ac.mju.contractcheck.domain.enums.ContractState;
@@ -20,6 +21,7 @@ import ac.mju.contractcheck.repository.ContractRepository;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.NonNull;
@@ -112,6 +114,15 @@ public class ContractService {
      */
     public Contract get(UserId owner, long id) {
         return owned(owner, id);
+    }
+
+    /**
+     * FR-ANL-02 분석 결과 조회
+     * 계약의 가장 최근 분석 ID를 돌려준다(진행 중·실패 포함). 분석한 적이 없으면 비어 있다.
+     * 기기와 상관없이 같은 결과를 열 수 있도록 분석 번호를 서버가 관리한다.
+     */
+    public Optional<Long> latestAnalysisId(UserId owner, long id) {
+        return analyses.findLatest(id, owner).map(Analysis::id);
     }
 
     /**

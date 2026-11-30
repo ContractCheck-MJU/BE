@@ -714,6 +714,7 @@ schemas:
     contractType: 계약 유형
     status: 상태
     createdAt: 생성 시각
+    analysisId: 가장 최근에 접수된 분석 ID. 분석한 적이 없으면 null
   ContractStatus:
     status: 처리 상태
     progress: UPLOADED이면 10, 그 외에는 100
