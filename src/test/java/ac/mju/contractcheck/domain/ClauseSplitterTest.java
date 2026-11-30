@@ -103,6 +103,108 @@ class ClauseSplitterTest {
                 .containsExactly("1. 반려동물 금지", "2. 흡연 금지", "3. 야간 소음 금지");
     }
 
+    private static final String OCR_TAIL = "본 계약을 증명하기 위하여 계약 당사자가 이의 없음을 확인하고 각각 서명 • 날인 후 1통씩 보\n"
+            + "관한다.\n"
+            + "2000년 01월 01일\n"
+            + "주민등록번호\n"
+            + "서명및날인 (인)";
+
+    private static String ocrContract(String specialHeader, String accountLine) {
+        return "제 8 조 (중개보수) 중개보수는 거래가액의 0.4%로 한다.\n"
+                + "제 9 조 (중개대상물확인 • 설명서 교부 등) 개업공인중개사는 설명서를 교부한다.\n"
+                + specialHeader + " 1. 임대인은 전입신고에 협조한다.\n"
+                + "2. 주차는 세대당 1대 무료로 한다.\n"
+                + "3. 입주 전 설비 하자는 임대인이 수선한다.\n"
+                + "4. 중도 해약 시 신규 임차인 입주 시까지 차임을 부담한다.\n"
+                + accountLine + "\n"
+                + OCR_TAIL;
+    }
+
+    private static void assertOcrSpecialTerms(String text, String header) {
+        List<ClauseDraft> clauses = new ClauseSplitter().split(text).clauses();
+
+        assertThat(clauses).extracting(ClauseDraft::title).containsExactly(
+                "제 8 조 (중개보수)", "제 9 조 (중개대상물확인 • 설명서 교부 등)", "", "", "", "", "");
+        assertThat(clauses.get(1).text()).doesNotContain("특약").doesNotContain("1. 임대인");
+        assertThat(clauses.subList(2, 6)).extracting(clause -> clause.text().substring(0, 2))
+                .containsExactly("1.", "2.", "3.", "4.");
+        assertThat(clauses.get(5).text()).isEqualTo("4. 중도 해약 시 신규 임차인 입주 시까지 차임을 부담한다.");
+        assertThat(clauses.get(6).text()).contains("계좌번호").contains("본 계약을 증명").endsWith("서명및날인 (인)");
+        String joined = clauses.stream().map(ClauseDraft::text).reduce("", String::concat);
+        assertThat(joined.replaceAll("\\s", ""))
+                .isEqualTo(text.replaceFirst(header, "").replaceAll("\\s", ""));
+    }
+
+    @Test
+    @DisplayName("TC-UPL-011: OCR의 \"특약사항 1.\" 한 줄 표시도 특약 번호마다 나누고, 계좌·맺음말·서명란은 별도 조항으로 남긴다")
+    void splitsInlineSpecialTermsHeaderFromOcr() {
+        String text = ocrContract("특약사항", "계좌번호: 가상은행 000-00-000000 (예금주: 홍길동)");
+
+        assertOcrSpecialTerms(text, "특약사항");
+    }
+
+    @Test
+    @DisplayName("TC-UPL-011: 마스킹된 텍스트([계좌번호], [이름])에서도 같은 결과로 나뉜다")
+    void splitsInlineSpecialTermsInMaskedText() {
+        assertOcrSpecialTerms(ocrContract("특약사항", "계좌번호: [계좌번호] (예금주: [이름])"), "특약사항");
+        assertOcrSpecialTerms(ocrContract("특약사항", "[계좌번호] (예금주: [이름])"), "특약사항");
+    }
+
+    @Test
+    @DisplayName("TC-UPL-011: OCR 띄어쓰기 변형 \"특약 사항 1.\"도 특약 표시로 본다")
+    void splitsSpacedInlineSpecialTermsHeader() {
+        assertOcrSpecialTerms(ocrContract("특약 사항", "계좌번호: 가상은행 000-00-000000"), "특약 사항");
+    }
+
+    @Test
+    @DisplayName("TC-UPL-011: OCR이 특약 번호 \"2.\"를 \"결.\"로 읽어도 다음 번호가 3이면 빠진 2번으로 보고 나눈다")
+    void recoversGarbledSpecialTermNumber() {
+        String text = ocrContract("특약사항", "계좌번호: [계좌번호]").replace("\n2. 주차", "\n결. 주차");
+
+        List<ClauseDraft> clauses = splitter.split(text).clauses();
+
+        assertThat(clauses).hasSize(7);
+        assertThat(clauses.subList(2, 6)).extracting(clause -> clause.text().substring(0, 2))
+                .containsExactly("1.", "결.", "3.", "4.");
+        assertThat(clauses.get(2).text()).doesNotContain("주차");
+    }
+
+    @Test
+    @DisplayName("TC-UPL-011: 특약 본문이 줄바꿈되어 날짜나 \"계좌\"로 시작해도 거기서 자르지 않는다")
+    void keepsWrappedSpecialTermLines() {
+        String text = ocrContract("특약사항", "계좌번호: [계좌번호]")
+                .replace("1. 임대인은 전입신고에", "1. 임대인은\n2000년 01월 31일까지 도배를 마치고 지정\n계좌 이체로 정산하며 전입신고에");
+
+        List<ClauseDraft> clauses = splitter.split(text).clauses();
+
+        assertThat(clauses).hasSize(7);
+        assertThat(clauses.get(2).text()).startsWith("1.").contains("2000년 01월 31일까지", "계좌 이체").endsWith("협조한다.");
+        assertThat(clauses.get(6).text()).startsWith("계좌번호");
+    }
+
+    @Test
+    @DisplayName("TC-UPL-011: 본문 중 \"특약사항에 따른다\", \"특약사항 제1호\" 같은 참조는 분할하지 않는다")
+    void doesNotSplitOnSpecialTermsReferences() {
+        String text = "제9조(기타) 정하지 않은 사항은 특약사항에 따른다.\n특약사항 제1호를 우선 적용한다.\n"
+                + "특약사항에 따라 1. 항목을 정한다.";
+
+        SplitClauses<ClauseDraft> result = splitter.split(text);
+
+        assertThat(result.clauses()).hasSize(1);
+        assertThat(result.clauses().get(0).text()).isEqualTo(text);
+    }
+
+    @Test
+    @DisplayName("특약 표시 뒤 긴 공백이 있어도 빠르게 분할한다")
+    void handlesLongWhitespaceQuickly() {
+        String text = "제1조(목적) 목적이다.\n특약사항" + " ".repeat(50_000) + "x\n" + "\t".repeat(50_000) + "1.";
+
+        long started = System.nanoTime();
+        splitter.split(text);
+
+        assertThat(System.nanoTime() - started).isLessThan(2_000_000_000L);
+    }
+
     @Test
     @DisplayName("TC-UPL-011: 제N조 안의 하위 번호나 금액의 소수점은 분할하지 않는다")
     void doesNotSplitNumbersInsideArticle() {
