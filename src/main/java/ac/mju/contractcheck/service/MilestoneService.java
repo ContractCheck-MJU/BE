@@ -1,5 +1,7 @@
 package ac.mju.contractcheck.service;
 
+import ac.mju.contractcheck.domain.KoreanHoliday;
+import ac.mju.contractcheck.domain.KoreanHolidayCalendar;
 import ac.mju.contractcheck.domain.Milestone;
 import ac.mju.contractcheck.domain.UserId;
 import ac.mju.contractcheck.global.error.ApiException;
@@ -73,6 +75,20 @@ public class MilestoneService {
             throw new ApiException(400, "VALIDATION_ERROR", "from은 to보다 늦을 수 없습니다.");
         }
         return milestones.findByOwner(owner, fromDate, toDate);
+    }
+
+    /**
+     * FR-MIL-02 일정 관리
+     * 캘린더 표시용 한국 공휴일(양력·음력·대체공휴일)과 주요 기념일을 연·월 기준으로 돌려준다.
+     */
+    public List<KoreanHoliday> holidays(int year, Integer month) {
+        if (year < 2000 || year > 2100) {
+            throw new ApiException(400, "VALIDATION_ERROR", "year는 2000~2100 사이여야 합니다.");
+        }
+        if (month != null && (month < 1 || month > 12)) {
+            throw new ApiException(400, "VALIDATION_ERROR", "month는 1~12 사이여야 합니다.");
+        }
+        return KoreanHolidayCalendar.of(year, month);
     }
 
     /**
