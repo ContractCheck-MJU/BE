@@ -10,17 +10,46 @@ import org.junit.jupiter.api.Test;
 class KoreanHolidayCalendarTest {
 
     @Test
-    @DisplayName("2026년 5월은 근로자의 날·어린이날·어버이날·스승의 날·부처님오신날과 대체공휴일이 날짜순으로 나온다")
+    @DisplayName("2026년 5월은 노동절·어린이날·어버이날·스승의 날·부처님오신날과 대체공휴일이 날짜순으로 나온다")
     void may2026IncludesPublicHolidaysSubstitutesAndObservances() {
         List<KoreanHoliday> items = KoreanHolidayCalendar.of(2026, 5);
 
         assertThat(items).containsExactly(
-                new KoreanHoliday(LocalDate.of(2026, 5, 1), "근로자의 날", false),
+                new KoreanHoliday(LocalDate.of(2026, 5, 1), "노동절", true),
                 new KoreanHoliday(LocalDate.of(2026, 5, 5), "어린이날", true),
                 new KoreanHoliday(LocalDate.of(2026, 5, 8), "어버이날", false),
                 new KoreanHoliday(LocalDate.of(2026, 5, 15), "스승의 날", false),
                 new KoreanHoliday(LocalDate.of(2026, 5, 24), "부처님오신날", true),
                 new KoreanHoliday(LocalDate.of(2026, 5, 25), "대체공휴일(부처님오신날)", true));
+    }
+
+    @Test
+    @DisplayName("2025년까지 근로자의 날과 제헌절은 대체공휴일이 없는 기념일이다")
+    void laborAndConstitutionDayAreObservancesBefore2026() {
+        assertThat(KoreanHolidayCalendar.of(2025, null))
+                .contains(
+                        new KoreanHoliday(LocalDate.of(2025, 5, 1), "근로자의 날", false),
+                        new KoreanHoliday(LocalDate.of(2025, 7, 17), "제헌절", false))
+                .extracting(KoreanHoliday::name)
+                .doesNotContain("노동절");
+    }
+
+    @Test
+    @DisplayName("2026년 제헌절은 공휴일이고 평일이라 대체공휴일이 없다")
+    void constitutionDayIsPublicHolidayFrom2026() {
+        assertThat(KoreanHolidayCalendar.of(2026, 7))
+                .containsExactly(new KoreanHoliday(LocalDate.of(2026, 7, 17), "제헌절", true));
+    }
+
+    @Test
+    @DisplayName("2027년 토요일과 겹치는 노동절·제헌절은 다음 월요일이 대체공휴일이다")
+    void laborAndConstitutionDayGetSubstituteHolidays() {
+        assertThat(KoreanHolidayCalendar.of(2027, 5))
+                .contains(new KoreanHoliday(LocalDate.of(2027, 5, 3), "대체공휴일(노동절)", true));
+        assertThat(KoreanHolidayCalendar.of(2027, 7))
+                .containsExactly(
+                        new KoreanHoliday(LocalDate.of(2027, 7, 17), "제헌절", true),
+                        new KoreanHoliday(LocalDate.of(2027, 7, 19), "대체공휴일(제헌절)", true));
     }
 
     @Test

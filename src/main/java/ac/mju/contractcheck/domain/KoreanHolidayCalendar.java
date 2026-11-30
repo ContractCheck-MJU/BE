@@ -26,6 +26,9 @@ public final class KoreanHolidayCalendar {
             2027, new LunarHolidays(LocalDate.of(2027, 2, 7), LocalDate.of(2027, 5, 13), LocalDate.of(2027, 9, 15)),
             2028, new LunarHolidays(LocalDate.of(2028, 1, 27), LocalDate.of(2028, 5, 2), LocalDate.of(2028, 10, 3)));
 
+    /** 노동절(5/1)과 제헌절(7/17)이 관공서 공휴일이 된 첫 해(대통령령 제36290호). 그 전에는 기념일이다. */
+    private static final int LABOR_AND_CONSTITUTION_DAY_HOLIDAY_FROM = 2026;
+
     private KoreanHolidayCalendar() {}
 
     /** 지정한 연도(월이 있으면 해당 월만)의 공휴일·기념일을 날짜 오름차순으로 돌려준다. */
@@ -42,6 +45,11 @@ public final class KoreanHolidayCalendar {
         addPublic(publicHolidays, holidayCounts, LocalDate.of(year, 10, 3), "개천절");
         addPublic(publicHolidays, holidayCounts, LocalDate.of(year, 10, 9), "한글날");
         addPublic(publicHolidays, holidayCounts, LocalDate.of(year, 12, 25), "성탄절");
+        boolean laborAndConstitutionDayOff = year >= LABOR_AND_CONSTITUTION_DAY_HOLIDAY_FROM;
+        if (laborAndConstitutionDayOff) {
+            addPublic(publicHolidays, holidayCounts, LocalDate.of(year, 5, 1), "노동절");
+            addPublic(publicHolidays, holidayCounts, LocalDate.of(year, 7, 17), "제헌절");
+        }
 
         // 음력 법정공휴일 (설날 연휴·부처님오신날·추석 연휴)
         LunarHolidays lunar = LUNAR_BY_YEAR.get(year);
@@ -61,6 +69,10 @@ public final class KoreanHolidayCalendar {
         List<KoreanHoliday> substitutes = new ArrayList<>();
 
         addSingleSubstitute(substitutes, occupied, substitutedDates, holidayCounts, LocalDate.of(year, 3, 1), "삼일절");
+        if (laborAndConstitutionDayOff) {
+            addSingleSubstitute(substitutes, occupied, substitutedDates, holidayCounts, LocalDate.of(year, 5, 1), "노동절");
+            addSingleSubstitute(substitutes, occupied, substitutedDates, holidayCounts, LocalDate.of(year, 7, 17), "제헌절");
+        }
         addSingleSubstitute(substitutes, occupied, substitutedDates, holidayCounts, LocalDate.of(year, 5, 5), "어린이날");
         if (lunar != null) {
             addLunarGroupSubstitute(substitutes, occupied, substitutedDates, holidayCounts, lunar.seollal(), "설날");
@@ -73,13 +85,15 @@ public final class KoreanHolidayCalendar {
         addSingleSubstitute(substitutes, occupied, substitutedDates, holidayCounts, LocalDate.of(year, 12, 25), "성탄절");
 
         // 법정 공휴일은 아니지만 달력에서 참고하는 주요 기념일
-        List<KoreanHoliday> observances = List.of(
+        List<KoreanHoliday> observances = new ArrayList<>(List.of(
                 new KoreanHoliday(LocalDate.of(year, 4, 5), "식목일", false),
-                new KoreanHoliday(LocalDate.of(year, 5, 1), "근로자의 날", false),
                 new KoreanHoliday(LocalDate.of(year, 5, 8), "어버이날", false),
                 new KoreanHoliday(LocalDate.of(year, 5, 15), "스승의 날", false),
-                new KoreanHoliday(LocalDate.of(year, 7, 17), "제헌절", false),
-                new KoreanHoliday(LocalDate.of(year, 10, 1), "국군의 날", false));
+                new KoreanHoliday(LocalDate.of(year, 10, 1), "국군의 날", false)));
+        if (!laborAndConstitutionDayOff) {
+            observances.add(new KoreanHoliday(LocalDate.of(year, 5, 1), "근로자의 날", false));
+            observances.add(new KoreanHoliday(LocalDate.of(year, 7, 17), "제헌절", false));
+        }
 
         List<KoreanHoliday> all = new ArrayList<>(publicHolidays.size() + substitutes.size() + observances.size());
         all.addAll(publicHolidays);
@@ -100,7 +114,7 @@ public final class KoreanHolidayCalendar {
         counts.merge(date, 1, Integer::sum);
     }
 
-    /** 단일 공휴일(삼일절·어린이날·부처님오신날·광복절·개천절·한글날·성탄절): 토·일 또는 다른 공휴일과 겹치면 대체공휴일 부여. */
+    /** 단일 공휴일(삼일절·노동절·어린이날·부처님오신날·제헌절·광복절·개천절·한글날·성탄절):토·일 또는 다른 공휴일과 겹치면 대체공휴일 부여. */
     private static void addSingleSubstitute(
             List<KoreanHoliday> substitutes,
             Set<LocalDate> occupied,
