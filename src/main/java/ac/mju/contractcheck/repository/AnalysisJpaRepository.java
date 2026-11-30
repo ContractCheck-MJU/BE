@@ -22,6 +22,11 @@ interface AnalysisJpaRepository extends JpaRepository<AnalysisEntity, Long> {
     List<AnalysisEntity> findOwnedByStatusNewestFirst(
             @Param("contractId") Long contractId, @Param("userId") Long userId, @Param("status") String status);
 
+    @Query("select a from AnalysisEntity a where a.contractId = :contractId "
+            + "and a.contractId in (select c.id from ContractEntity c where c.userId = :userId) "
+            + "order by a.createdAt desc, a.id desc")
+    List<AnalysisEntity> findOwnedNewestFirst(@Param("contractId") Long contractId, @Param("userId") Long userId);
+
     List<AnalysisEntity> findByStatusAndCreatedAtBefore(String status, Instant before);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
