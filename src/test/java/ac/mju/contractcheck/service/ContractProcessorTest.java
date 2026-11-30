@@ -15,6 +15,7 @@ import ac.mju.contractcheck.client.OcrClient;
 import ac.mju.contractcheck.client.OcrException;
 import ac.mju.contractcheck.client.OcrTimeoutException;
 import ac.mju.contractcheck.client.StorageClient;
+import ac.mju.contractcheck.client.TextTaggingClient;
 import ac.mju.contractcheck.domain.Contract;
 import ac.mju.contractcheck.domain.enums.ContractState;
 import ac.mju.contractcheck.domain.enums.ContractFileType;
@@ -57,6 +58,8 @@ class ContractProcessorTest {
     private final OcrClient ocr = mock(OcrClient.class);
     @SuppressWarnings("unchecked")
     private final ObjectProvider<OcrClient> ocrProvider = mock(ObjectProvider.class);
+    /** 태깅 클라이언트가 없는 구성(provider≠gemini): 정리 단계는 원문을 그대로 돌려준다. */
+    private final ObjectProvider<TextTaggingClient> noTagging = mock(ObjectProvider.class);
     private final ClauseService clauseService = mock(ClauseService.class);
     private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
     private Executor executor = Runnable::run;
@@ -80,7 +83,7 @@ class ContractProcessorTest {
 
     private ContractProcessor newProcessor() {
         return new ContractProcessor(contracts, storage, ocrProvider, clauseService, masking,
-                new TransactionTemplate(transactionManager), executor, 3, Duration.ZERO);
+                new OcrTextRefiner(noTagging), new TransactionTemplate(transactionManager), executor, 3, Duration.ZERO);
     }
 
     private void upload() {
@@ -107,8 +110,8 @@ class ContractProcessorTest {
     }
 
     @Test
-    @DisplayName("TC-UPL-014·015 OCR 원문은 마스킹해 masked_text에 저장하고, 조항은 원문으로 나눠 저장한다")
-    void storesMaskedTextAndSplitsOriginal() {
+    @DisplayName("TC-UPL-014·015 OCR 원문은 마스킹해 masked_text에 저장하고, 조항도 마스킹본으로 나눠 저장한다")
+    void storesMaskedTextAndSplitsMaskedText() {
         String raw = "제1조(목적) 임대인 홍길동(800101-1234567) 연락처 010-1234-5678, 국민은행 123-45-678901";
         when(ocr.extract(any(), any())).thenReturn(new OcrResult(raw, 1));
 
@@ -117,7 +120,27 @@ class ContractProcessorTest {
         assertThat(stored.status()).isEqualTo(ContractState.SPLIT);
         assertThat(stored.maskedText()).isEqualTo("제1조(목적) 임대인 [이름]([주민번호]) 연락처 [전화번호], 국민은행 [계좌번호]");
         assertThat(stored.maskedText()).doesNotContain("홍길동", "800101", "010-1234", "123-45");
-        verify(clauseService).split(OWNER, ID, raw);
+        verify(clauseService).split(OWNER, ID, stored.maskedText());
+    }
+
+    @Test
+    @DisplayName("FR-UPL-04 태깅 클라이언트는 마스킹본만 받고, 태그를 반영한 글이 masked_text와 조항에 쓰인다")
+    void sendsOnlyMaskedTextToTaggingAndSplitsRefinedText() {
+        TextTaggingClient tagging = mock(TextTaggingClient.class);
+        when(noTagging.getIfAvailable()).thenReturn(tagging);
+        when(tagging.tag(any())).thenAnswer(call ->
+                call.<String>getArgument(0).replace("임대인은임차인", "임대인은<ws/>임차인").replace("▒", "<del>▒</del>"));
+        when(ocr.extract(any(), any()))
+                .thenReturn(new OcrResult("제1조(목적) 임대인은임차인 홍길동 ▒ 전화 010-1234-5678", 1));
+        processor = newProcessor();
+
+        upload();
+
+        ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
+        verify(tagging).tag(sent.capture());
+        assertThat(sent.getValue()).contains("[전화번호]").doesNotContain("010-1234", "5678");
+        assertThat(stored.maskedText()).startsWith("제1조(목적) 임대인은 임차인").doesNotContain("▒", "5678");
+        verify(clauseService).split(OWNER, ID, stored.maskedText());
     }
 
     @Test
