@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** 근거: 스펙시트 'TC-계약서업로드' TC-UPL-010~012, 'AI·RAG 파이프라인' 3단계(조항 분할). */
 class ClauseSplitterTest {
@@ -124,19 +126,21 @@ class ClauseSplitterTest {
         List<ClauseDraft> clauses = new ClauseSplitter().split(text).clauses();
 
         assertThat(clauses).extracting(ClauseDraft::title).containsExactly(
-                "제 8 조 (중개보수)", "제 9 조 (중개대상물확인 • 설명서 교부 등)", "", "", "", "", "");
+                "제 8 조 (중개보수)", "제 9 조 (중개대상물확인 • 설명서 교부 등)", "", "", "", "", "계좌번호", "맺음말", "서명란");
         assertThat(clauses.get(1).text()).doesNotContain("특약").doesNotContain("1. 임대인");
         assertThat(clauses.subList(2, 6)).extracting(clause -> clause.text().substring(0, 2))
                 .containsExactly("1.", "2.", "3.", "4.");
         assertThat(clauses.get(5).text()).isEqualTo("4. 중도 해약 시 신규 임차인 입주 시까지 차임을 부담한다.");
-        assertThat(clauses.get(6).text()).contains("계좌번호").contains("본 계약을 증명").endsWith("서명및날인 (인)");
+        assertThat(clauses.get(6).text()).contains("계좌번호").doesNotContain("본 계약을 증명");
+        assertThat(clauses.get(7).text()).startsWith("본 계약을 증명").endsWith("2000년 01월 01일");
+        assertThat(clauses.get(8).text()).isEqualTo("주민등록번호\n서명및날인 (인)");
         String joined = clauses.stream().map(ClauseDraft::text).reduce("", String::concat);
         assertThat(joined.replaceAll("\\s", ""))
                 .isEqualTo(text.replaceFirst(header, "").replaceAll("\\s", ""));
     }
 
     @Test
-    @DisplayName("TC-UPL-011: OCR의 \"특약사항 1.\" 한 줄 표시도 특약 번호마다 나누고, 계좌·맺음말·서명란은 별도 조항으로 남긴다")
+    @DisplayName("TC-UPL-011: OCR의 \"특약사항 1.\" 한 줄 표시도 특약 번호마다 나누고, 계좌·맺음말·서명란은 각각 별도 조항으로 남긴다")
     void splitsInlineSpecialTermsHeaderFromOcr() {
         String text = ocrContract("특약사항", "계좌번호: 가상은행 000-00-000000 (예금주: 홍길동)");
 
@@ -163,7 +167,7 @@ class ClauseSplitterTest {
 
         List<ClauseDraft> clauses = splitter.split(text).clauses();
 
-        assertThat(clauses).hasSize(7);
+        assertThat(clauses).hasSize(9);
         assertThat(clauses.subList(2, 6)).extracting(clause -> clause.text().substring(0, 2))
                 .containsExactly("1.", "결.", "3.", "4.");
         assertThat(clauses.get(2).text()).doesNotContain("주차");
@@ -177,7 +181,7 @@ class ClauseSplitterTest {
 
         List<ClauseDraft> clauses = splitter.split(text).clauses();
 
-        assertThat(clauses).hasSize(7);
+        assertThat(clauses).hasSize(9);
         assertThat(clauses.get(2).text()).startsWith("1.").contains("2000년 01월 31일까지", "계좌 이체").endsWith("협조한다.");
         assertThat(clauses.get(6).text()).startsWith("계좌번호");
     }
@@ -238,6 +242,75 @@ class ClauseSplitterTest {
         assertThat(result.clauses().get(0).title()).isEmpty();
         assertThat(result.clauses().get(0).text()).isEqualTo("부동산 임대차 계약서");
         assertThat(result.clauses().get(1).title()).isEqualTo("제1조(목적)");
+    }
+
+    private static final String OCR_HEAD = "부동산임 대 차 계 약 서\n口 전세 •월세\n"
+            + "임대인과 임차인 쌍방은 아래 표시 부동산에 관하여 다음과 같이 계약을 제결한다. 1. 부동산의 표시\n"
+            + "소재지\n[주소]\n41.68 m2\n";
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "2. 계약내용 제 1 조 (목적) ", "2.계약내용 제1조(목적) ", "2. 계약 내용\n제 1 조 (목적) "})
+    @DisplayName("TC-UPL-011: 제1조 앞의 머리말과 부동산의 표시를 나누고 \"2. 계약내용\" 표제만 있는 구간은 남기지 않는다")
+    void splitsDocumentHead(String articleStart) {
+        List<ClauseDraft> clauses = splitter.split(OCR_HEAD + articleStart + "임대차에 관하여 약정한다.").clauses();
+
+        assertThat(clauses).extracting(ClauseDraft::title).element(0).isEqualTo("");
+        assertThat(clauses).hasSize(3);
+        assertThat(clauses.get(0).text()).startsWith("부동산임").endsWith("계약을 제결한다.");
+        assertThat(clauses.get(1).title()).isEqualTo("부동산의 표시");
+        assertThat(clauses.get(1).text()).startsWith("1. 부동산의 표시").endsWith("41.68 m2");
+        assertThat(clauses.get(2).title()).startsWith("제");
+        assertThat(clauses.get(2).text()).endsWith("약정한다.");
+    }
+
+    @Test
+    @DisplayName("TC-UPL-011: 특약이 없어도 맺음말과 서명란은 마지막 조에서 나눈다")
+    void splitsClosingWithoutSpecialTerms() {
+        String text = "제1조(목적) 목적이다.\n본 계약을 증명하기 위하여 각각 서명 후 보\n관한다.\n2000년 11= 19P\n[주소]\n[서명란]";
+
+        List<ClauseDraft> clauses = splitter.split(text).clauses();
+
+        assertThat(clauses).extracting(ClauseDraft::title).containsExactly("제1조(목적)", "맺음말", "서명란");
+        assertThat(clauses.get(1).text()).endsWith("2000년 11= 19P");
+        assertThat(clauses.get(2).text()).isEqualTo("[주소]\n[서명란]");
+    }
+
+    @Test
+    @DisplayName("TC-UPL-011: 조항 안에서 가리키는 \"1. 부동산의 표시\"와 \"본 계약을 증명\"은 나누지 않는다")
+    void keepsHeadingReferencesInsideArticles() {
+        String text = "제1조(목적) 위 1. 부동산의 표시와 2. 계약내용 에 따른다.\n제2조(효력) 당사자는 본 계약을 증명할 서류를 둔다.";
+
+        assertThat(splitter.split(text).clauses()).extracting(ClauseDraft::title)
+                .containsExactly("제1조(목적)", "제2조(효력)");
+    }
+
+    @Test
+    @DisplayName("본문은 첫 조부터 특약 끝까지이고 머리말·부동산의 표시·계좌번호·맺음말·서명란은 빠진다")
+    void bodyKeepsArticlesAndSpecialTermsOnly() {
+        String text = OCR_HEAD + "2. 계약내용 " + ocrContract("특약사항", "계좌번호: [계좌번호] (예금주: [이름])");
+
+        String body = splitter.body(text);
+
+        assertThat(body).startsWith("제 8 조").endsWith("차임을 부담한다.")
+                .doesNotContain("부동산의 표시", "계약내용", "계좌번호", "본 계약을 증명", "서명및날인");
+        assertThat(splitter.split(body).clauses()).hasSize(6);
+    }
+
+    @Test
+    @DisplayName("특약이 없으면 본문은 맺음말 앞까지다")
+    void bodyStopsBeforeClosing() {
+        String text = "머리말\n제1조(목적) 목적이다.\n본 계약을 증명하기 위하여 서명 후 보\n관한다.\n[서명란]";
+
+        assertThat(splitter.body(text)).isEqualTo("제1조(목적) 목적이다.");
+    }
+
+    @Test
+    @DisplayName("제N조가 없는 문서는 본문을 자르지 않는다")
+    void bodyKeepsDocumentWithoutArticles() {
+        String text = "1. 첫째 약정\n2. 둘째 약정";
+
+        assertThat(splitter.body(text)).isEqualTo(text);
     }
 
     @Test
