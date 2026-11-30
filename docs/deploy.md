@@ -143,6 +143,8 @@ HTTPS는 필수다. 세션 쿠키(`SESSION`)에 `Secure`가 붙어 http에서는
 | `INFERENCE_API_KEY` | 추론 서버의 `CONTRACTCHECK_INTERNAL_API_KEY`와 같은 값 |
 | `INFERENCE_TIMEOUT` | 선택. 추론 호출 제한 시간(기본 `10s`) |
 | `ANTHROPIC_API_KEY` | Claude API 키(조항 설명 생성) |
+| `LLM_PROVIDER` | 선택. 설명 생성 구현체 `anthropic`(기본) 또는 `gemini` |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | `gemini`를 쓸 때의 키와 모델(기본 `gemini-3.5-flash-lite`). 마스킹한 조항이 Google로 전송된다 |
 | `UPSTAGE_API_KEY` | Upstage Document Parse API 키(OCR). 넣으면 `prod`에서는 업로드한 원본 파일이 마스킹 없이 Upstage로 전송되므로 팀 결정 뒤에 넣는다 |
 | `OCR_PROVIDER` | `dev` 프로필에서 Upstage를 쓰려면 `upstage`(`prod`는 기본값). 컨테이너에서는 `apple-vision`을 쓸 수 없다 |
 | `LLM_MODEL`, `LLM_EFFORT`, `LLM_TIMEOUT` | 선택. 기본값 `claude-sonnet-5-5`, `low`, `10s` |
