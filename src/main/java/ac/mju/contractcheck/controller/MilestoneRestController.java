@@ -2,6 +2,7 @@ package ac.mju.contractcheck.controller;
 
 import ac.mju.contractcheck.domain.Milestone;
 import ac.mju.contractcheck.dto.common.ItemsResponse;
+import ac.mju.contractcheck.dto.milestone.HolidayItem;
 import ac.mju.contractcheck.dto.milestone.MilestoneCreateRequest;
 import ac.mju.contractcheck.dto.milestone.MilestoneGenerateRequest;
 import ac.mju.contractcheck.dto.milestone.MilestoneItem;
@@ -56,6 +57,17 @@ public class MilestoneRestController {
         return new ItemsResponse<>(
                 milestones.list(currentUser.userId(authentication), from, to).stream()
                         .map(MilestoneItem::from)
+                        .toList());
+    }
+
+    /** FR-MIL-02 일정 관리 */
+    @GetMapping("/api/v1/milestones/holidays")
+    public ItemsResponse<HolidayItem> holidays(
+            @RequestParam int year,
+            @RequestParam(required = false) Integer month) {
+        return new ItemsResponse<>(
+                milestones.holidays(year, month).stream()
+                        .map(HolidayItem::from)
                         .toList());
     }
 
