@@ -1,6 +1,8 @@
 package ac.mju.contractcheck.service;
 
 import ac.mju.contractcheck.client.PaymentGatewayClient;
+import ac.mju.contractcheck.config.TossDepositProperties;
+import ac.mju.contractcheck.config.TossProperties;
 import ac.mju.contractcheck.domain.GatewayPayment;
 import ac.mju.contractcheck.domain.Payment;
 import ac.mju.contractcheck.domain.VirtualAccount;
@@ -11,11 +13,11 @@ import ac.mju.contractcheck.global.error.ApiException;
 import ac.mju.contractcheck.repository.PaymentRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.Set;
 import lombok.NonNull;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
@@ -31,7 +33,6 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class DepositService {
 
     private static final int MAX_ATTEMPTS = 5;
@@ -39,14 +40,33 @@ public class DepositService {
     /** 더는 입금될 수 없는 토스 상태. */
     private static final Set<String> CLOSED = Set.of("CANCELED", "EXPIRED", "ABORTED");
 
-    @NonNull
     private final PaymentRepository payments;
-    @NonNull
     private final CreditService credits;
-    @NonNull
     private final TransactionTemplate transaction;
-    @NonNull
     private final ObjectProvider<PaymentGatewayClient> gateways;
+    private final TossProperties toss;
+    private final TossDepositProperties deposit;
+
+    public DepositService(
+            @NonNull PaymentRepository payments,
+            @NonNull CreditService credits,
+            @NonNull TransactionTemplate transaction,
+            @NonNull ObjectProvider<PaymentGatewayClient> gateways,
+            @NonNull TossProperties toss,
+            @NonNull TossDepositProperties deposit) {
+        this.payments = payments;
+        this.credits = credits;
+        this.transaction = transaction;
+        this.gateways = gateways;
+        this.toss = toss;
+        this.deposit = deposit;
+        if (deposit.autoCompleteAllowed(toss)) {
+            log.warn("무통장입금 테스트 자동 입금이 켜져 있습니다. 실제 입금 없이 이용권이 지급됩니다. delay={}", deposit.testAutoCompleteDelay());
+        } else if (deposit.testAutoComplete()) {
+            log.warn("시크릿 키가 테스트 키가 아니어서 무통장입금 테스트 자동 입금 설정을 무시합니다.");
+        }
+    }
+
     /** 결제의 입금 계좌. 가상계좌 결제가 아니면 비어 있다. */
     public Optional<VirtualAccount> account(@NonNull Payment payment) {
         if (payment.status() == PaymentStatus.READY || payment.status() == PaymentStatus.IN_PROGRESS) {
@@ -102,6 +122,9 @@ public class DepositService {
             complete(payment, found.approvedAt(), found.raw());
         } else if (CLOSED.contains(found.status())) {
             close(payment, found.raw());
+        } else if ("WAITING_FOR_DEPOSIT".equals(found.status()) && autoCompleteDue(payment)) {
+            log.warn("테스트 자동 입금 처리 orderId={}", payment.orderId());
+            complete(payment, Instant.now(), found.raw());
         }
     }
 
@@ -117,6 +140,17 @@ public class DepositService {
         } catch (RuntimeException exception) {
             log.warn("입금 확인 실패 orderId={} type={}", payment.orderId(), exception.getClass().getSimpleName());
         }
+    }
+
+    private boolean autoCompleteDue(Payment payment) {
+        if (!deposit.autoCompleteAllowed(toss)) {
+            return false;
+        }
+        Duration delay = deposit.testAutoCompleteDelay();
+        return payments.findRaw(payment.id())
+                .flatMap(raw -> VirtualAccountResponse.parse(raw).requestedAt())
+                .map(requestedAt -> !Instant.now().isBefore(requestedAt.plus(delay)))
+                .orElse(true);
     }
 
     /** 대기 중일 때만 DONE으로 바꾸고 이용권을 지급한다. 지갑 낙관적 락 충돌은 트랜잭션을 통째로 다시 시도한다. */

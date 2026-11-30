@@ -12,7 +12,7 @@ import org.springframework.web.client.RestClient;
 
 /** 토스 API용 RestClient. 연결·읽기 제한 시간을 설정하고, 만들 때 접속하지 않는다. 인증 헤더는 호출마다 붙인다. */
 @Configuration
-@EnableConfigurationProperties(TossProperties.class)
+@EnableConfigurationProperties({TossProperties.class, TossDepositProperties.class})
 @Import(ExternalCallLogConfig.class)
 public class TossConfig {
 
