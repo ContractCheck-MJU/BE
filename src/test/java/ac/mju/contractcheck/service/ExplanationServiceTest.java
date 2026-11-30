@@ -15,6 +15,7 @@ import ac.mju.contractcheck.client.LlmTimeoutException;
 import ac.mju.contractcheck.domain.Analysis;
 import ac.mju.contractcheck.domain.Clause;
 import ac.mju.contractcheck.domain.EvidenceHit;
+import ac.mju.contractcheck.domain.EvidenceSearch;
 import ac.mju.contractcheck.domain.Explanation;
 import ac.mju.contractcheck.domain.ExplanationCitation;
 import ac.mju.contractcheck.domain.ExplanationContext;
@@ -135,7 +136,7 @@ class ExplanationServiceTest {
         Explanation created = service.create(OWNER, CLAUSE, "기본");
 
         ArgumentCaptor<ExplanationContext> context = ArgumentCaptor.forClass(ExplanationContext.class);
-        verify(llm).explain(context.capture());
+        verify(llm).explain(context.capture(), any());
         assertThat(context.getValue().maskedClause()).isEqualTo(MASKED).doesNotContain("홍길동");
         assertThat(context.getValue().riskLevel()).isEqualTo("HIGH");
         assertThat(context.getValue().riskType()).isEqualTo("RISK_CANDIDATE");
@@ -167,7 +168,7 @@ class ExplanationServiceTest {
         service.create(OWNER, CLAUSE, null);
 
         ArgumentCaptor<ExplanationContext> context = ArgumentCaptor.forClass(ExplanationContext.class);
-        verify(llm).explain(context.capture());
+        verify(llm).explain(context.capture(), any());
         assertThat(context.getValue().riskLevel()).isEmpty();
         assertThat(context.getValue().evidence()).isEmpty();
         ArgumentCaptor<Explanation> saved = ArgumentCaptor.forClass(Explanation.class);
@@ -176,10 +177,61 @@ class ExplanationServiceTest {
     }
 
     @Test
+    @DisplayName("FR-EXP-02 모델이 검색 도구를 부르면 검색어를 마스킹하고 임계값 이상만 돌려주며, 찾은 문서를 인용에 더한다")
+    void citesEvidenceFoundByTool() {
+        analyzedClause();
+        when(analyses.findResults(ANALYSIS)).thenReturn(List.of());
+        when(evidence.searchByClause(CLAUSE, EvidenceRetriever.DEFAULT_LIMIT)).thenReturn(List.of(hit(1, 11, "LAW", 0.7)));
+        when(masking.mask("홍길동 보증금 반환")).thenReturn("[이름] 보증금 반환");
+        when(evidence.search("[이름] 보증금 반환", "PRECEDENT", EvidenceRetriever.DEFAULT_LIMIT)).thenReturn(List.of(
+                hit(2, 21, "PRECEDENT", 0.9),
+                hit(3, 31, "PRECEDENT", 0.3)));
+        stubLlmAndSave();
+        List<EvidenceHit> returned = new java.util.ArrayList<>();
+        when(llm.explain(any(), any())).thenAnswer(invocation -> {
+            EvidenceSearch search = invocation.getArgument(1);
+            returned.addAll(search.search("홍길동 보증금 반환", "PRECEDENT"));
+            return new ExplanationDraft("설명", "제안", "gemini-3.5-flash-lite", "exp-v2");
+        });
+
+        service.create(OWNER, CLAUSE, null);
+
+        assertThat(returned).extracting(EvidenceHit::chunkId).containsExactly(21L);
+        ArgumentCaptor<Explanation> saved = ArgumentCaptor.forClass(Explanation.class);
+        verify(explanations).save(saved.capture());
+        assertThat(saved.getValue().citations()).containsExactly(
+                new ExplanationCitation("PRECEDENT", 2, 0.9),
+                new ExplanationCitation("LAW", 1, 0.7));
+    }
+
+    @Test
+    @DisplayName("FR-EXP-01 검색 도구가 실패해도 빈 결과를 돌려주고 설명을 저장한다")
+    void continuesWhenToolSearchFails() {
+        analyzedClause();
+        when(analyses.findResults(ANALYSIS)).thenReturn(List.of());
+        when(masking.mask("보증금")).thenReturn("보증금");
+        when(evidence.search("보증금", null, EvidenceRetriever.DEFAULT_LIMIT))
+                .thenThrow(new IllegalStateException("추론 서버 장애"));
+        stubLlmAndSave();
+        List<EvidenceHit> returned = new java.util.ArrayList<>(List.of(hit(9, 9, "LAW", 0.9)));
+        when(llm.explain(any(), any())).thenAnswer(invocation -> {
+            EvidenceSearch search = invocation.getArgument(1);
+            returned.clear();
+            returned.addAll(search.search("보증금", null));
+            return new ExplanationDraft("설명", "제안", "gemini-3.5-flash-lite", "exp-v2");
+        });
+
+        service.create(OWNER, CLAUSE, null);
+
+        assertThat(returned).isEmpty();
+        verify(explanations).save(any());
+    }
+
+    @Test
     @DisplayName("TC-EXP-013 Claude가 제한 시간을 넘기면 504 LLM_TIMEOUT이고 설명을 저장하지 않는다")
     void timeoutDoesNotSave() {
         analyzedClause();
-        when(llm.explain(any())).thenThrow(new LlmTimeoutException("시간 초과", null));
+        when(llm.explain(any(), any())).thenThrow(new LlmTimeoutException("시간 초과", null));
 
         assertThatThrownBy(() -> service.create(OWNER, CLAUSE, null))
                 .isInstanceOfSatisfying(LlmTimeoutException.class, exception -> {
@@ -207,7 +259,7 @@ class ExplanationServiceTest {
     }
 
     private void stubLlmAndSave() {
-        when(llm.explain(any())).thenReturn(new ExplanationDraft(
+        when(llm.explain(any(), any())).thenReturn(new ExplanationDraft(
                 "보증금을 못 돌려받을 수 있습니다.", "임대인은 계약 종료 시 보증금을 반환한다.", "claude-sonnet-5-5", "exp-v1"));
         when(explanations.save(any())).thenAnswer(invocation -> {
             Explanation explanation = invocation.getArgument(0);

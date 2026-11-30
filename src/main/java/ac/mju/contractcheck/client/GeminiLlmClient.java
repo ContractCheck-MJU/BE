@@ -4,12 +4,16 @@ import ac.mju.contractcheck.config.GeminiProperties;
 import ac.mju.contractcheck.config.LlmProperties;
 import ac.mju.contractcheck.domain.ExplanationContext;
 import ac.mju.contractcheck.domain.ExplanationDraft;
+import ac.mju.contractcheck.domain.EvidenceHit;
+import ac.mju.contractcheck.domain.EvidenceSearch;
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -60,6 +64,22 @@ public class GeminiLlmClient implements LlmClient {
         this.gemini = gemini;
     }
 
+    static final String SEARCH_TOOL = "search_law";
+    static final int MAX_SEARCH_ROUNDS = 3;
+    private static final Set<String> DOC_TYPES = Set.of("LAW", "PRECEDENT");
+
+    /** 모델에 알려 주는 검색 도구. */
+    private static final Map<String, Object> SEARCH_DECLARATION = Map.of(
+            "name", SEARCH_TOOL,
+            "description", "한국의 주택 임대차 관련 법령 조문과 판례를 검색한다.",
+            "parametersJsonSchema", Map.of(
+                    "type", "object",
+                    "properties", Map.of(
+                            "query", Map.of("type", "string", "description", "찾을 법적 쟁점을 담은 한국어 문장"),
+                            "doc_type", Map.of("type", "string", "enum", List.of("LAW", "PRECEDENT"),
+                                    "description", "법령만 또는 판례만 찾을 때 지정한다. 생략하면 둘 다 찾는다.")),
+                    "required", List.of("query")));
+
     /** Gemini가 채우는 응답 JSON({@link #RESPONSE_SCHEMA}). */
     record ExplanationOutput(String text, String suggestion) {}
 
@@ -75,10 +95,75 @@ public class GeminiLlmClient implements LlmClient {
         return parse(response.body(), elapsedMillis, ExplanationPrompts.PROMPT_VERSION);
     }
 
+    /**
+     * function calling으로 검색하며 설명을 만든다. 첫 요청은 검색을 강제하고(Gemini는 강제 호출과 JSON 스키마를 함께 받지 않아
+     * 이때만 스키마를 뺀다), 그 뒤에는 JSON 답을 받는다. 검색은 {@value #MAX_SEARCH_ROUNDS}번까지고 마지막 요청은 도구 호출을 막는다.
+     */
+    @Override
+    public ExplanationDraft explain(@NonNull ExplanationContext context, @NonNull EvidenceSearch search) {
+        requireApiKey();
+        List<Object> contents = new ArrayList<>();
+        contents.add(userContent(context));
+        long startedAt = System.nanoTime();
+        for (int round = 0; round <= MAX_SEARCH_ROUNDS; round++) {
+            boolean first = round == 0;
+            String mode = first ? "ANY" : round == MAX_SEARCH_ROUNDS ? "NONE" : "AUTO";
+            Response response = sendWithRetries(searchRequestBody(contents, mode, !first));
+            JsonNode content = readTree(response.body()).path("candidates").path(0).path("content");
+            List<JsonNode> calls = functionCalls(content);
+            if (calls.isEmpty()) {
+                if (first) {
+                    continue; // 스키마 없이 받은 답은 쓰지 않고 JSON 형식으로 다시 요청한다.
+                }
+                long elapsedMillis = (System.nanoTime() - startedAt) / 1_000_000;
+                return parse(response.body(), elapsedMillis, ExplanationPrompts.SEARCH_PROMPT_VERSION);
+            }
+            // 모델의 응답(thoughtSignature 포함)을 그대로 돌려줘야 다음 요청이 받아들여진다.
+            contents.add(content);
+            contents.add(Map.of("role", "user", "parts", calls.stream().map(call -> functionResponse(call, search)).toList()));
+        }
+        throw new LlmException("Gemini가 검색을 반복하고 설명을 만들지 않았습니다.");
+    }
+
     private void requireApiKey() {
         if (gemini.apiKey() == null || gemini.apiKey().isBlank() || "unset".equals(gemini.apiKey())) {
             throw new LlmException("Gemini API 키가 설정되지 않았습니다.");
         }
+    }
+
+    private static List<JsonNode> functionCalls(JsonNode content) {
+        List<JsonNode> calls = new ArrayList<>();
+        for (JsonNode part : content.path("parts")) {
+            if (part.has("functionCall")) {
+                calls.add(part.get("functionCall"));
+            }
+        }
+        return calls;
+    }
+
+    /** 도구 호출 하나를 실행해 결과를 담는다. 잘못된 호출은 실패시키지 않고 모델에 이유를 알려 준다. */
+    private Map<String, Object> functionResponse(JsonNode call, EvidenceSearch search) {
+        String name = call.path("name").asString("");
+        String query = call.path("args").path("query").asString("").strip();
+        String docType = call.path("args").path("doc_type").asString("");
+        Map<String, Object> result;
+        if (!SEARCH_TOOL.equals(name)) {
+            result = Map.of("error", "없는 도구입니다.");
+        } else if (query.isEmpty()) {
+            result = Map.of("error", "query가 비어 있습니다.");
+        } else {
+            List<EvidenceHit> hits = search.search(query, DOC_TYPES.contains(docType) ? docType : null);
+            log.info("법령 검색 도구 호출 docType={} results={}", docType, hits.size());
+            result = Map.of("results", hits.stream().map(hit -> Map.of(
+                    "type", hit.docType(), "title", hit.title(), "ref", hit.ref(), "text", hit.text())).toList());
+        }
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("name", name);
+        if (call.hasNonNull("id")) {
+            response.put("id", call.get("id").asString());
+        }
+        response.put("response", result);
+        return Map.of("functionResponse", response);
     }
 
     private Response sendWithRetries(Map<String, Object> payload) {
@@ -133,6 +218,16 @@ public class GeminiLlmClient implements LlmClient {
                 "systemInstruction", systemInstruction(ExplanationPrompts.SYSTEM_PROMPT),
                 "contents", List.of(userContent(context)),
                 "generationConfig", generationConfig(true));
+    }
+
+    private Map<String, Object> searchRequestBody(List<Object> contents, String mode, boolean structured) {
+        return Map.of(
+                "systemInstruction",
+                systemInstruction(ExplanationPrompts.SYSTEM_PROMPT + ExplanationPrompts.SEARCH_INSTRUCTIONS),
+                "contents", List.copyOf(contents),
+                "tools", List.of(Map.of("functionDeclarations", List.of(SEARCH_DECLARATION))),
+                "toolConfig", Map.of("functionCallingConfig", Map.of("mode", mode)),
+                "generationConfig", generationConfig(structured));
     }
 
     private static Map<String, Object> systemInstruction(String text) {
