@@ -17,6 +17,10 @@ interface PaymentJpaRepository extends JpaRepository<PaymentEntity, Long> {
 
     List<PaymentEntity> findByUserIdOrderByIdDesc(Long userId);
 
+    Optional<PaymentEntity> findByOrderId(String orderId);
+
+    List<PaymentEntity> findByStatusOrderByIdAsc(String status);
+
     /** 현재 상태가 {@code from}일 때만 {@code to}로 바꾼다. 바뀐 행 수(0 또는 1)로 동시 요청 중 누가 먼저인지 가린다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update PaymentEntity p set p.status = :to where p.id = :id and p.status = :from")

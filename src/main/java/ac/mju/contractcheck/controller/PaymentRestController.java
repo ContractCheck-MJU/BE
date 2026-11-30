@@ -13,6 +13,7 @@ import ac.mju.contractcheck.dto.payment.PaymentOrderRequest;
 import ac.mju.contractcheck.dto.payment.PaymentWebhookRequest;
 import ac.mju.contractcheck.dto.payment.ProductItem;
 import ac.mju.contractcheck.global.security.CurrentUser;
+import ac.mju.contractcheck.service.DepositService;
 import ac.mju.contractcheck.service.PaymentService;
 
 import lombok.NonNull;
@@ -39,6 +40,8 @@ public class PaymentRestController {
     @NonNull
     private final PaymentService payments;
     @NonNull
+    private final DepositService deposits;
+    @NonNull
     private final CurrentUser currentUser;
 
     /** FR-PAY-01 결제 요청 */
@@ -60,12 +63,17 @@ public class PaymentRestController {
     public ConfirmedPayment confirm(Authentication authentication, @RequestBody PaymentConfirmRequest request) {
         Payment payment = payments.confirm(
                 currentUser.userId(authentication), request.paymentKey(), request.orderId(), request.amount());
-        return new ConfirmedPayment(payment.id(), payment.status().name(), payment.creditsAdded());
+        return ConfirmedPayment.from(payment, deposits.account(payment).orElse(null));
     }
 
     /** FR-PAY-03 웹훅 검증 */
     @PostMapping("/api/v1/payments/webhooks/toss")
     public ResponseEntity<Void> webhook(@RequestBody PaymentWebhookRequest request) {
+        // 가상계좌 입금(DEPOSIT_CALLBACK)은 eventType 없이 주문 번호와 비밀값을 본문 최상위에 담아 온다.
+        if (request.orderId() != null && request.secret() != null) {
+            deposits.depositCallback(request.orderId(), request.secret());
+            return ResponseEntity.ok().build();
+        }
         String paymentKey = request.data() == null ? "" : request.data().paymentKey();
         String status = request.data() == null ? "" : request.data().status();
         payments.webhook(paymentKey, status);
@@ -79,7 +87,9 @@ public class PaymentRestController {
      */
     @GetMapping("/api/v1/payments")
     public PageResponse<PaymentItem> list(Authentication authentication, @RequestParam(defaultValue = "0") int page) {
-        return new PageResponse<>(payments.list(currentUser.userId(authentication)).stream().map(PaymentItem::from).toList(), page);
+        return new PageResponse<>(payments.list(currentUser.userId(authentication)).stream()
+                .map(payment -> PaymentItem.from(payment, deposits.account(payment).orElse(null)))
+                .toList(), page);
     }
 
     /**

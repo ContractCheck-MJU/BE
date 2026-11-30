@@ -43,6 +43,8 @@ public class PaymentService {
     /** 시크릿 키가 없으면 빈이 없다. 그때는 승인만 502로 거절하고 앱은 정상 기동한다. */
     @NonNull
     private final ObjectProvider<PaymentGatewayClient> gateways;
+    @NonNull
+    private final DepositService deposits;
 
 
     /**
@@ -77,6 +79,9 @@ public class PaymentService {
      * <p>토스 호출은 트랜잭션 밖이다. 거절(422)이면 FAILED로, 토스 장애·시간 초과(502·504)이면 READY로 돌려 다시 승인할 수 있게 한다.
      * 승인에 성공하면 한 트랜잭션에서 결제를 DONE으로 저장하고 유료 이용권을 지급한다. 지갑 낙관적 락 충돌은 트랜잭션을 통째로 다시 시도한다.
      *
+     * <p>무통장입금(가상계좌)은 계좌 정보와 함께 {@code WAITING_FOR_DEPOSIT} 응답이 오면 결제를 입금 대기로 저장하고 이용권은 지급하지 않는다.
+     * 지급은 {@link DepositService}가 입금을 확인한 뒤에 한다.
+     *
      * <p>스펙 미정: FAILED·CANCELED 주문을 다시 승인하려 할 때의 오류 코드(지금은 같은 ALREADY_CONFIRMED). 지급 확정에 실패해 IN_PROGRESS로
      * 남은 결제는 웹훅·재조회(FR-PAY-03)로 맞추는데 아직 없다.
      */
@@ -101,9 +106,30 @@ public class PaymentService {
             throw new ConflictException("ALREADY_CONFIRMED", "이미 처리 중이거나 승인된 주문입니다.");
         }
         GatewayPayment confirmed = callGateway(gateway, payment, paymentKey);
+        if (waitsForDeposit(confirmed)) {
+            return awaitDeposit(payment, confirmed);
+        }
         Payment done = finish(owner, payment, confirmed);
         log.info("결제 승인 orderId={} owner={} amount={}", orderId, owner, amount);
         return done;
+    }
+
+    /** 계좌 번호가 있는 입금 대기 응답만 가상계좌 발급으로 본다. */
+    private static boolean waitsForDeposit(GatewayPayment confirmed) {
+        return "WAITING_FOR_DEPOSIT".equals(confirmed.status())
+                && VirtualAccountResponse.parse(confirmed.raw()).account().isPresent();
+    }
+
+    /** 발급된 계좌를 저장하고 입금을 기다린다. 승인 응답 원문(비밀값 포함)은 웹훅 확인에 쓰려고 남긴다. */
+    private Payment awaitDeposit(Payment payment, GatewayPayment confirmed) {
+        Payment waiting = payment.waitingForDeposit(confirmed.paymentKey(), confirmed.method());
+        Payment saved = transaction.execute(status -> {
+            Payment stored = payments.save(waiting, confirmed.raw());
+            payments.appendGatewayLog(stored.id(), GatewayAction.CONFIRM, GatewayOutcome.SUCCESS, SUCCESS_HTTP_STATUS, confirmed.raw());
+            return stored;
+        });
+        log.info("가상계좌 발급 orderId={} owner={} amount={}", payment.orderId(), payment.owner(), payment.amount());
+        return saved;
     }
 
     /** 토스 승인을 부르고, 결과에 따라 주문을 FAILED 또는 READY로 돌려놓는다. 성공 응답이 기대와 다르면 지급하지 않는다. */
@@ -128,7 +154,7 @@ public class PaymentService {
             transitionAndLog(payment.id(), PaymentStatus.FAILED, GatewayOutcome.UNEXPECTED, SUCCESS_HTTP_STATUS, confirmed.raw());
             throw new PaymentGatewayException("토스 승인 응답의 주문 번호·금액이 주문과 다릅니다.");
         }
-        if (!"DONE".equals(confirmed.status())) {
+        if (!"DONE".equals(confirmed.status()) && !waitsForDeposit(confirmed)) {
             log.warn("토스 승인 응답 상태가 DONE이 아닙니다 orderId={} status={}", payment.orderId(), confirmed.status());
             transitionAndLog(payment.id(), PaymentStatus.READY, GatewayOutcome.UNEXPECTED, SUCCESS_HTTP_STATUS, confirmed.raw());
             throw new PaymentGatewayException("토스 승인 상태가 DONE이 아닙니다. status=" + confirmed.status());
@@ -202,6 +228,10 @@ public class PaymentService {
      * 6. 반환: 결제 페이지.
      */
     public List<Payment> list(UserId owner) {
+        // 웹훅이 닿지 않아도 내역을 열면 입금을 확인한다.
+        payments.findByOwner(owner).stream()
+                .filter(payment -> payment.status() == PaymentStatus.WAITING_FOR_DEPOSIT)
+                .forEach(deposits::syncQuietly);
         return payments.findByOwner(owner);
     }
 
@@ -221,6 +251,10 @@ public class PaymentService {
     public Payment cancel(UserId owner, long id) {
         Payment payment = payments.findOwned(id, owner)
                 .orElseThrow(() -> new NotFoundException("PAYMENT_NOT_FOUND", "결제를 찾을 수 없습니다."));
+        // 가상계좌는 환불 계좌가 필요하고, 대기 중에 상태만 바꾸면 이후 입금이 지급되지 않는다.
+        if (payment.status() == PaymentStatus.WAITING_FOR_DEPOSIT || deposits.account(payment).isPresent()) {
+            throw new ConflictException("CANCEL_NOT_SUPPORTED", "무통장입금 결제는 여기에서 취소할 수 없습니다. 고객센터에 문의해 주세요.");
+        }
         Payment saved = payments.save(payment.withStatus(PaymentStatus.CANCELED));
         log.info("결제 취소 paymentId={} owner={}", saved.id(), owner);
         return saved;

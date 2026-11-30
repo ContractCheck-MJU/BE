@@ -128,6 +128,7 @@ contractcheck:
     base-url: https://api.tosspayments.com
     secret-key: ${TOSS_SECRET_KEY:}
     timeout: 15s
+    # 무통장입금(가상계좌) 입금 확인. 웹훅(DEPOSIT_CALLBACK) 외에 결제 내역 조회와 30초 주기 작업이 토스에 다시 조회한다.
   session:
     cookie-secure: true   # SESSION 쿠키 Secure. local 프로필만 http 개발을 위해 끈다. 나머지 속성은 SessionConfig
   frontend:

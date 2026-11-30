@@ -17,4 +17,12 @@ public interface PaymentGatewayClient {
      * @throws PaymentGatewayException 연결 실패·5xx·키 오류·응답 형식 오류 등 토스를 쓸 수 없을 때
      */
     GatewayPayment confirm(String paymentKey, String orderId, int amount);
+
+    /**
+     * 주문 번호로 결제의 현재 상태를 조회한다(토스 {@code GET /v1/payments/orders/{orderId}}). 입금 확인에 쓴다.
+     *
+     * @throws PaymentGatewayTimeoutException 응답을 시간 안에 받지 못했을 때
+     * @throws PaymentGatewayException 연결 실패·오류 응답·응답 형식 오류
+     */
+    GatewayPayment find(String orderId);
 }

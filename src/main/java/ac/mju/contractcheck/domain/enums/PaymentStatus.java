@@ -11,6 +11,8 @@ public enum PaymentStatus {
     READY,
     /** 서버가 토스 승인 API를 부르는 중이다. 같은 주문의 동시 승인을 막는다. */
     IN_PROGRESS,
+    /** 가상계좌를 발급했고 입금을 기다린다. 이용권은 아직 지급하지 않았다. */
+    WAITING_FOR_DEPOSIT,
     /** 토스 승인이 끝나 이용권을 지급했다. */
     DONE,
     /** 취소되어 이용권을 회수했다. */
