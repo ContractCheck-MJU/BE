@@ -306,7 +306,94 @@ class PiiMaskingServiceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"임대인| |끝", "임대인(갑)|\n |x", "예금주|\t||", "소재지| |x", "국민| |x", "임대인: 홍| 가|"})
+    @CsvSource(delimiter = '|', value = {
+            "000101-1|[주민번호]", "000101-1******|[주민번호]", "990909 - 2 ●●●●●●|[주민번호]", "(000101-3)|([주민번호])"})
+    @DisplayName("FR-UPL-04 뒷자리가 가려지거나 OCR에서 빠진 주민번호(앞 6자리+1자리)도 가린다")
+    void masksTruncatedResidentNumber(String text, String expected) {
+        assertThat(service.mask(text)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"031-000-\n0000", "031-000\n-0000", "02-000-\r\n0000", "010-\n1234-5678", "031 - 000 - 0000"})
+    @DisplayName("FR-UPL-04 OCR이 두 줄로 끊어 읽은 전화번호를 가린다")
+    void masksPhoneSplitAcrossLines(String number) {
+        assertThat(service.mask("전화 " + number + " 끝")).isEqualTo("전화 [전화번호] 끝");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "영수자 (홍길동 ㉱)|영수자 ([이름] ㉱)",
+            "영수자 (홍길동 인 )|영수자 ([이름] 인 )",
+            "영수자(홍길동)|영수자([이름])",
+            "영수자 (홍太L동|영수자 ([이름]",
+            "계좌번호: [계좌번호] (예금주: 홍길동)|계좌번호: [계좌번호] (예금주: [이름])"})
+    @DisplayName("FR-UPL-04 영수자·예금주 칸의 이름은 OCR이 깨뜨려도 가린다")
+    void masksReceiverName(String text, String expected) {
+        assertThat(service.mask(text)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "(예금주: 이다인)|(예금주: [이름])",
+            "(예금주: 이상은)|(예금주: [이름])",
+            "(무상 사용 승낙, 임대인 임꺽정 ㉱)|(무상 사용 승낙, 임대인 [이름] ㉱)",
+            "확인함 박문수㊞|확인함 [이름]㊞"})
+    @DisplayName("FR-UPL-04 조사처럼 보이는 이름(이다인)과 도장 기호 앞의 이름을 가린다")
+    void masksNamesBeforeStampAndLookingLikeWords(String text, String expected) {
+        assertThat(service.mask(text)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"(예금주: 임대인)", "(예금주: 본인)", "임대인 ㉱", "임차인 ㊞", "서명 날인 ㉱"})
+    @DisplayName("FR-UPL-04 이름 자리의 호칭·일반 낱말은 가리지 않는다")
+    void keepsRolesNextToStamp(String text) {
+        assertThat(service.mask(text)).isEqualTo(text);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"임대인은임차인에게 보증금을 반환한다.", "임차인은임대인의 동의를 받는다."})
+    @DisplayName("FR-UPL-04 띄어쓰기가 빠진 \"임대인은임차인\"을 이름으로 잘못 가리지 않는다")
+    void keepsUnspacedParties(String text) {
+        assertThat(service.mask(text)).isEqualTo(text);
+    }
+
+    private static final String CLOSING = "본 계약을 증명하기 위하여 계약 당사자가 이의 없음을 확인하고 각각 서명 • 날인 후 1통씩 보\n관한다.\n";
+
+    @Test
+    @DisplayName("FR-UPL-04 맺음말 뒤 서명란은 항목 이름·상호·날짜만 남기고 짧은 줄을 모두 가린다(깨진 이름 포함)")
+    void masksSignatureBlockLines() {
+        String block = String.join("\n",
+                "2000년 01월 01일", "대", "주민등록번호", "대 리인!", "전 화", "홍길동", "홍길 동", "소木트 마", "가木바",
+                "홍길동의 ㉱", "홍太L동", "= 가 木", "가상공인중개사사무소", "대 표", "등록 번호", "소속공인중개사",
+                "서명및날인 (인)", "-l전화:", "##, 1층");
+
+        String masked = service.mask(CLOSING + block);
+
+        assertThat(masked).startsWith(CLOSING)
+                .contains("2000년 01월 01일", "주민등록번호", "대 리인!", "전 화", "가상공인중개사사무소", "대 표", "등록 번호",
+                        "소속공인중개사", "서명및날인 (인)", "-l전화:")
+                .doesNotContain("홍길", "길 동", "소木", "가木", "太L", "木", "1층");
+    }
+
+    @Test
+    @DisplayName("FR-UPL-04 서명란 규칙은 맺음말 앞의 짧은 줄과 뒤의 긴 문장을 건드리지 않는다")
+    void signatureBlockRuleKeepsClauses() {
+        String text = "보증 금\n계약금\n지 목\n" + CLOSING + "임차인은 계약만기 전 중도 해약 시 차임을 부담한다.\n[주소]\n[전화번호]";
+
+        assertThat(service.mask(text)).isEqualTo(text);
+    }
+
+    @Test
+    @DisplayName("FR-UPL-04 이미 마스킹한 글을 다시 마스킹해도 바뀌지 않는다")
+    void maskingIsIdempotent() {
+        String once = service.mask("영수자 (홍길동 ㉱)\n" + CLOSING + "000101-1\n홍길동\n031-000-\n0000");
+
+        assertThat(service.mask(once)).isEqualTo(once);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"임대인| |끝", "임대인(갑)|\n |x", "예금주|\t||", "소재지| |x", "국민| |x", "임대인: 홍| 가|",
+            "본 계약을 증명하기 위하여.\n| |x", "010-| |x", "000101| |x", "영수자 (| |x"})
     @DisplayName("FR-UPL-04 호칭·라벨 뒤에 공백이 아주 많아도 마스킹이 오래 걸리지 않는다")
     void longWhitespaceDoesNotStall(String spec) {
         String[] parts = spec.split("\\|", -1);

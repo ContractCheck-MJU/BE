@@ -95,8 +95,10 @@ public class PiiRuleRepository {
         if (id == null || regex == null || replacement == null) {
             throw new IllegalStateException("마스킹 규칙 '" + label + "'에 id·pattern·replacement가 모두 있어야 합니다.");
         }
+        String after = text(fields, "after");
         try {
-            return new PiiRule(id, text(fields, "description"), Pattern.compile(regex), replacement, Boolean.TRUE.equals(fields.get("verify")));
+            return new PiiRule(id, text(fields, "description"), Pattern.compile(regex), replacement,
+                    Boolean.TRUE.equals(fields.get("verify")), after == null ? null : Pattern.compile(after));
         } catch (PatternSyntaxException exception) {
             throw new IllegalStateException("마스킹 규칙 '" + id + "'의 정규식이 올바르지 않습니다: " + exception.getDescription(), exception);
         } catch (IllegalArgumentException exception) {
