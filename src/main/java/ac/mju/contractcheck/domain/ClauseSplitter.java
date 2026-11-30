@@ -13,7 +13,8 @@ import java.util.regex.Pattern;
  *   <li>"제N조", "제 N 조", "제N조의M"은 조항의 시작이다. 줄 시작이면 "(제목)"이 붙거나 뒤가 공백·줄 끝일 때,
  *       줄 중간이면 "(제목)"이 붙고 그 뒤가 공백·줄 끝일 때만 시작으로 본다.
  *       본문 중 "제3조에 따라", "제3조(수리)에 따라" 같은 참조는 분할하지 않는다.</li>
- *   <li>[특약사항] 구간에서는 1부터 이어지는 "N." / "N)" 번호마다 개별 조항이다. 한 줄에 이어 써도 나눈다.</li>
+ *   <li>특약사항 구간("[특약사항]", 단독 줄 "특약사항", 줄 시작 "특약사항 1.")에서는 1부터 이어지는 "N." / "N)" 번호마다
+ *       개별 조항이다. 한 줄에 이어 써도 나눈다. 구간 뒤의 계좌 안내·맺음말·일자·서명란은 제목 없는 조항 하나로 남긴다.</li>
  *   <li>제N조가 하나도 없고 특약사항 표시도 없으면 줄 시작의 "N." / "N)" 번호마다 조항이다.
  *       제N조가 있는 문서의 하위 번호는 그 조항 안에 남긴다.</li>
  *   <li>어떤 패턴도 없으면 빈 줄 기준 문단으로 대체 분할하고 {@link SplitClauses#paragraphFallback()}을 true로 둔다.</li>
@@ -21,14 +22,29 @@ import java.util.regex.Pattern;
  *
  * 조항의 text는 제목을 포함한 원문 구간이다. 첫 조항 앞의 문구(문서 제목, 당사자 표시)는 제목 없는 첫 조항으로 남긴다.
  *
- * 스펙 미정: 번호 조항·문단 조항의 title(지금은 빈 문자열), 첫 조항 앞 문구의 처리 방식, 분할 결과를 저장할 때 마스킹 본을 쓸지 여부.
+ * 스펙 미정: 번호 조항·문단 조항의 title(지금은 빈 문자열), 첫 조항 앞 문구와 특약 뒤 문구의 처리 방식, 분할 결과를 저장할 때 마스킹 본을 쓸지 여부.
  */
 public class ClauseSplitter {
 
     private static final Pattern ARTICLE = Pattern.compile("(?<![\\p{L}\\d])제\\s*\\d+\\s*조(?:\\s*의\\s*\\d+)?");
     private static final Pattern TITLE_PAREN = Pattern.compile("^\\s*\\([^()\\n]{1,100}\\)");
-    private static final Pattern SPECIAL_MARK = Pattern.compile("\\[\\s*특약\\s*사항\\s*\\]|(?m)^[ \\t]*특약\\s*사항[ \\t]*[:：]?[ \\t]*$");
-    private static final Pattern NUMBER = Pattern.compile("(?<![\\p{L}\\d.,])(\\d{1,2})\\s*[.)]\\s+(?=\\S)");
+    /**
+     * 특약 표시: "[특약사항]", 단독 줄의 "특약사항", 줄 시작의 "특약사항 1."(OCR이 표시와 1번을 한 줄로 읽은 경우).
+     * "특약사항에 따른다", "특약사항 제1호" 같은 본문 참조는 맞지 않는다. 공백 반복은 서로 붙지 않게 써서 역추적을 막는다.
+     */
+    private static final Pattern SPECIAL_MARK = Pattern.compile(
+            "\\[\\s*+특약\\s*+사항\\s*+\\]"
+                    + "|(?m)^[ \\t]*+특약[ \\t]?사항[ \\t]*+(?:[:：][ \\t]*+)?(?:$|(?=1[.)][ \\t]))");
+    private static final Pattern NUMBER = Pattern.compile("(?<![\\p{L}\\d.,])(\\d{1,2})\\s*+[.)]\\s++(?=\\S)");
+    /** OCR이 특약 번호를 글자로 잘못 읽은 줄 시작(예: "2."를 "결."로). */
+    private static final Pattern GARBLED_NUMBER = Pattern.compile("(?m)^[ \\t]*+(\\p{L}[.)])[ \\t]");
+    /**
+     * 특약 뒤에 오는 계좌 안내("계좌번호:"), 맺음말, 일자만 적힌 줄. 마스킹 후 "[계좌번호]"로 시작하는 줄도 포함한다.
+     * 특약 본문이 줄바꿈되어 날짜나 "계좌"로 시작하는 것은 자르지 않는다.
+     */
+    private static final Pattern SPECIAL_TAIL = Pattern.compile(
+            "(?m)^[ \\t]*+(?:\\[계좌번호\\]|(?:입금[ \\t]?)?계좌[ \\t]?번호[ \\t]*+[:：]|본[ \\t]?계약을[ \\t]?증명"
+                    + "|\\d{4}[ \\t]?년[ \\t]?\\d{1,2}[ \\t]?월(?:[ \\t]?\\d{1,2}[ \\t]?일?)?[ \\t]*+$)");
     private static final Pattern BLANK_LINES = Pattern.compile("\\n\\s*\\n");
 
     public SplitClauses<ClauseDraft> split(String rawText) {
@@ -102,17 +118,61 @@ public class ClauseSplitter {
             return marks;
         }
         for (Mark special : specials) {
-            int zoneEnd = nextArticleStart(articles, special.start(), text.length());
-            int expected = 1;
-            Matcher matcher = NUMBER.matcher(text).region(special.start(), zoneEnd);
-            while (matcher.find()) {
-                if (Integer.parseInt(matcher.group(1)) == expected) {
-                    marks.add(new Mark(matcher.start(), Kind.NUMBER, ""));
-                    expected++;
-                }
+            int articleStart = nextArticleStart(articles, special.start(), text.length());
+            int tailStart = specialTailStart(text, special.start(), articleStart);
+            marks.addAll(specialNumberMarks(text, special.start(), tailStart));
+            if (tailStart < articleStart) {
+                marks.add(new Mark(tailStart, Kind.TAIL, ""));
             }
         }
         return marks;
+    }
+
+    /**
+     * 특약 구간에서 1부터 이어지는 번호의 위치. OCR이 번호를 글자로 잘못 읽은 줄("결."처럼 줄 시작의 한 글자 + 점)은
+     * 바로 다음 번호가 하나 건너뛴 번호일 때만 빠진 번호로 본다.
+     */
+    private static List<Mark> specialNumberMarks(String text, int from, int to) {
+        List<int[]> candidates = new ArrayList<>();
+        Matcher number = NUMBER.matcher(text).region(from, to);
+        while (number.find()) {
+            candidates.add(new int[] {number.start(), Integer.parseInt(number.group(1))});
+        }
+        Matcher garbled = GARBLED_NUMBER.matcher(text).region(from, to);
+        garbled.useAnchoringBounds(false);
+        while (garbled.find()) {
+            candidates.add(new int[] {garbled.start(1), 0});
+        }
+        candidates.sort(Comparator.comparingInt(candidate -> candidate[0]));
+
+        List<Mark> marks = new ArrayList<>();
+        int expected = 1;
+        for (int i = 0; i < candidates.size(); i++) {
+            int value = candidates.get(i)[1];
+            boolean accepted = value == expected
+                    || (value == 0 && expected > 1 && nextNumber(candidates, i) == expected + 1);
+            if (accepted) {
+                marks.add(new Mark(candidates.get(i)[0], Kind.NUMBER, ""));
+                expected++;
+            }
+        }
+        return marks;
+    }
+
+    private static int nextNumber(List<int[]> candidates, int index) {
+        for (int i = index + 1; i < candidates.size(); i++) {
+            if (candidates.get(i)[1] > 0) {
+                return candidates.get(i)[1];
+            }
+        }
+        return -1;
+    }
+
+    /** 특약 구간 뒤의 계좌 안내·맺음말·일자 줄이 시작하는 위치. 없으면 {@code zoneEnd}. */
+    private static int specialTailStart(String text, int from, int zoneEnd) {
+        Matcher matcher = SPECIAL_TAIL.matcher(text).region(from, zoneEnd);
+        matcher.useAnchoringBounds(false);
+        return matcher.find() ? matcher.start() : zoneEnd;
     }
 
     private static int nextArticleStart(List<Mark> articles, int from, int fallback) {
@@ -172,7 +232,8 @@ public class ClauseSplitter {
     private enum Kind {
         ARTICLE,
         SPECIAL,
-        NUMBER
+        NUMBER,
+        TAIL
     }
 
     private record Mark(int start, Kind kind, String title) {}
