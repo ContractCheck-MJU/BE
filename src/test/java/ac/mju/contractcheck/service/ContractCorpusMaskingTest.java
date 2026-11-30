@@ -42,10 +42,22 @@ class ContractCorpusMaskingTest {
             new PiiRuleRepository(new DefaultResourceLoader(), "classpath:masking/pii-rules.yml"));
     private final ClauseSplitter splitter = new ClauseSplitter();
 
+    private Path sharedDir;
+
+    private static void write(Path file, String text) {
+        try {
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, text, StandardCharsets.UTF_8);
+        } catch (IOException exception) {
+            throw new java.io.UncheckedIOException(exception);
+        }
+    }
+
     @Test
     @DisplayName("실제 계약서 100건: 마스킹 뒤 개인정보가 남지 않고 조항이 나뉜다")
     void corpus() throws IOException {
         Path dir = Path.of(System.getenv("CONTRACT_CORPUS_DIR"));
+        sharedDir = dir.resolve("shared");
         List<String[]> rows = readCsv(dir.resolve("계약서_목록.csv"));
         List<String> problems = new ArrayList<>();
         int checked = 0;
@@ -122,22 +134,49 @@ class ContractCorpusMaskingTest {
         if (split.paragraphFallback()) {
             problems.add(no + " 문단 대체 분할");
         }
-        checkSpecialTerms(no, split.clauses(), problems);
+        checkShape(no, split.clauses(), problems);
+        // 실제 처리에서 저장·전송하는 본문: 제1~9조와 특약 4개만 남아야 한다.
+        String body = splitter.body(masked);
+        // 화면에 보내는 글을 남겨 두고, 본문 밖에서는 날짜만 나가는지 본다.
+        String shared = splitter.sharedText(masked);
+        write(sharedDir.resolve(no + ".txt"), shared);
+        write(sharedDir.resolve(no + ".body.txt"), body);
+        if (!shared.startsWith(body) || !shared.substring(body.length()).matches("(?s)(\\n\\d{4}[^\\n]{0,14})*")) {
+            problems.add(no + " 본문 밖에서 날짜 아닌 글이 나감");
+        }
+        List<ClauseDraft> kept = splitter.split(body).clauses();
+        if (kept.size() != 13 || !kept.get(0).title().replace(" ", "").startsWith("제1조")
+                || Pattern.compile("부동산의 표시\\n|계좌번호|증명하기|주민등록번호|서명란").matcher(body).find()) {
+            problems.add(no + " 본문 범위 어긋남 조항수=" + kept.size());
+        }
     }
 
-    /** 이 묶음은 특약이 4개다. 제9조 뒤에 특약 4개와 뒷부분(계좌·맺음말·서명란) 1개가 따로 있어야 한다. */
-    private static void checkSpecialTerms(String no, List<ClauseDraft> clauses, List<String> problems) {
-        int ninth = 0;
-        while (ninth < clauses.size() && !clauses.get(ninth).title().replace(" ", "").startsWith("제9조")) {
-            ninth++;
-        }
-        if (clauses.size() != ninth + 6) {
-            problems.add(no + " 특약 분리 실패 제9조뒤=" + (clauses.size() - ninth - 1));
+    /**
+     * 이 묶음은 한 양식이라 모두 같은 18개 조항이어야 한다: 머리말, 부동산의 표시, 제1~9조, 특약 4개, 계좌번호, 맺음말, 서명란.
+     */
+    private static void checkShape(String no, List<ClauseDraft> clauses, List<String> problems) {
+        List<String> expected = List.of("^부동산", "^1\\s*\\.\\s*부동산의", "^제\\s*1\\s*조", "^제\\s*2\\s*조", "^제\\s*3\\s*조",
+                "^제\\s*4\\s*조", "^제\\s*5\\s*조", "^제\\s*6\\s*조", "^제\\s*7\\s*조", "^제\\s*8\\s*조", "^제\\s*9\\s*조",
+                "^1\\s*[.)]", "^\\S{1,2}[.)]", "^3\\s*[.)]", "^4\\s*[.)]", "계좌", "^본\\s*계약을", ".");
+        if (clauses.size() != expected.size()) {
+            problems.add(no + " 조항수 " + clauses.size() + " " + clauses.stream().map(ClauseDraft::title).toList());
             return;
         }
-        for (ClauseDraft clause : clauses.subList(ninth, ninth + 5)) {
-            if (Pattern.compile("계좌번호|증명하기|주민등록번호").matcher(clause.text()).find()) {
-                problems.add(no + " 특약에 뒷부분 섞임 no=" + clause.no());
+        for (int i = 0; i < expected.size(); i++) {
+            if (!Pattern.compile(expected.get(i)).matcher(clauses.get(i).text()).find()) {
+                problems.add(no + " 경계 어긋남 no=" + (i + 1));
+            }
+        }
+        List<String> titles = clauses.stream().map(ClauseDraft::title).toList();
+        if (!titles.get(1).equals("부동산의 표시") || !titles.subList(15, 18).equals(List.of("계좌번호", "맺음말", "서명란"))) {
+            problems.add(no + " 제목 어긋남 " + titles);
+        }
+        // 구간 안에 다음 구간의 내용이 섞이면 안 된다.
+        String[][] forbidden = {{"0", "부동산의 표시"}, {"1", "계약\\s*내용|임차보증금|임자보증금"}, {"10", "특\\s*약"},
+                {"14", "계좌번호|증명하기"}, {"15", "증명하기"}, {"16", "주민\\s*등록\\s*번호|서명및날인"}, {"17", "관한다"}};
+        for (String[] rule : forbidden) {
+            if (Pattern.compile(rule[1]).matcher(clauses.get(Integer.parseInt(rule[0])).text()).find()) {
+                problems.add(no + " 다른 구간 섞임 no=" + (Integer.parseInt(rule[0]) + 1));
             }
         }
     }

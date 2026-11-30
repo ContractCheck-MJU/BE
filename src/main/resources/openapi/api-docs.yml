@@ -715,6 +715,7 @@ schemas:
     status: 상태
     createdAt: 생성 시각
     analysisId: 가장 최근에 접수된 분석 ID. 분석한 적이 없으면 null
+    maskedText: 마스킹한 본문(첫 조부터 특약까지)과 그 밖 구간의 날짜. 처리 전이면 빈 문자열
   ContractStatus:
     status: 처리 상태
     progress: UPLOADED이면 10, 그 외에는 100

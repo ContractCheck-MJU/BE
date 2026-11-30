@@ -4,6 +4,7 @@ import ac.mju.contractcheck.client.OcrClient;
 import ac.mju.contractcheck.client.OcrException;
 import ac.mju.contractcheck.client.OcrTimeoutException;
 import ac.mju.contractcheck.client.StorageClient;
+import ac.mju.contractcheck.domain.ClauseSplitter;
 import ac.mju.contractcheck.domain.Contract;
 import ac.mju.contractcheck.domain.enums.ContractFileType;
 import ac.mju.contractcheck.domain.enums.ContractState;
@@ -34,7 +35,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>OCR 원문은 {@link PiiMaskingService}로 마스킹한다(FR-UPL-04). 마스킹에 실패하면 FAILED다.
  * 마스킹 뒤에는 {@link OcrTextRefiner}가 LLM이 단 삭제·띄어쓰기 태그를 반영한다(LLM이 쓰는 글자는 없다).
- * 그 결과를 contracts.masked_text에 저장하고 조항(clauses.text)도 이 마스킹본으로 나눠 저장한다. 마스킹 전 원문은 DB에 남기지 않는다.
+ * 마스킹한 전체 글은 contracts.masked_text에 보관한다. 첫 제N조부터 특약까지의 본문({@link ClauseSplitter#body})만 LLM에 보내고
+ * 조항(clauses.text)으로 나눠 저장한다. 화면에는 본문과 그 밖 구간의 날짜만 나간다({@link ClauseSplitter#sharedText}).
+ * 마스킹 전 원문은 DB에 남기지 않는다.
  * 외부로 나가는 쪽(ClauseRiskService)은 보내기 전에 한 번 더 마스킹한다.
  * 스펙 미정: OCR 원문(ocr_raw JSONB) 보관 여부와 형식, Upstage에 보내는 원본의 개인정보 처리 방침,
  * 서버가 중간에 죽어 OCR 상태로 남은 계약의 자동 재처리(지금은 StuckJobRecovery가 FAILED로만 정리한다).
@@ -53,6 +56,7 @@ public class ContractProcessor {
     /** 스펙 미정: 마스킹 실패 때 사용자에게 보일 문구. 임시 문구다. */
     static final String MESSAGE_MASKING_FAILED = "개인정보 보호 처리에 실패했습니다";
 
+    private final ClauseSplitter splitter = new ClauseSplitter();
     private final ContractRepository contracts;
     private final StorageClient storage;
     private final ObjectProvider<OcrClient> ocrProvider;
@@ -123,10 +127,12 @@ public class ContractProcessor {
                 fail(owner, contractId, MESSAGE_NO_TEXT);
                 return;
             }
-            // 마스킹한 텍스트만 LLM에 보내고, 되돌아온 결과는 한 번 더 마스킹한다(fail-closed). 조항도 이 글로 나눈다.
-            String maskedText = masking.mask(refiner.refine(masking.mask(result.text())));
+            // 전체를 마스킹해 보관하고, 첫 조~특약 본문만 LLM에 보내 조항으로 나눈다.
+            // LLM에서 되돌아온 결과는 한 번 더 마스킹한다(fail-closed).
+            String maskedText = masking.mask(result.text());
+            String body = masking.mask(refiner.refine(splitter.body(maskedText)));
             transaction.executeWithoutResult(status -> {
-                clauseService.split(owner, contractId, maskedText);
+                clauseService.split(owner, contractId, body);
                 contracts.findOwned(contractId, owner).ifPresent(current ->
                         contracts.save(current.withStatus(ContractState.SPLIT, null).withMaskedText(maskedText)));
             });

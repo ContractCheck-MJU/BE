@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -125,7 +126,7 @@ class ContractProcessorTest {
     }
 
     @Test
-    @DisplayName("FR-UPL-04 태깅 클라이언트는 마스킹본만 받고, 태그를 반영한 글이 masked_text와 조항에 쓰인다")
+    @DisplayName("FR-UPL-04 태깅 클라이언트는 마스킹본만 받고, 태그를 반영한 글이 조항에 쓰인다")
     void sendsOnlyMaskedTextToTaggingAndSplitsRefinedText() {
         TextTaggingClient tagging = mock(TextTaggingClient.class);
         when(noTagging.getIfAvailable()).thenReturn(tagging);
@@ -140,8 +141,31 @@ class ContractProcessorTest {
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
         verify(tagging).tag(sent.capture(), anyInt());
         assertThat(sent.getValue()).contains("[전화번호]").doesNotContain("010-1234", "5678");
-        assertThat(stored.maskedText()).startsWith("제1조(목적) 임대인은 임차인").doesNotContain("▒", "5678");
-        verify(clauseService).split(OWNER, ID, stored.maskedText());
+        ArgumentCaptor<String> split = ArgumentCaptor.forClass(String.class);
+        verify(clauseService).split(eq(OWNER), eq(ID), split.capture());
+        assertThat(split.getValue()).startsWith("제1조(목적) 임대인은 임차인").doesNotContain("▒", "5678");
+        assertThat(stored.maskedText()).doesNotContain("5678");
+    }
+
+    @Test
+    @DisplayName("FR-UPL-03 첫 조부터 특약까지만 태깅하고 분할하며, masked_text에는 마스킹한 전체를 보관한다")
+    void sendsAndSplitsBodyOnlyButKeepsWholeMaskedText() {
+        TextTaggingClient tagging = mock(TextTaggingClient.class);
+        when(noTagging.getIfAvailable()).thenReturn(tagging);
+        when(tagging.tag(any(), anyInt())).thenAnswer(call -> call.getArgument(0));
+        when(ocr.extract(any(), any())).thenReturn(new OcrResult(
+                "부동산 임대차 계약서\n1. 부동산의 표시\n소재지\n제1조(목적) 본문이다.\n특약사항 1. 흡연을 금지한다.\n"
+                        + "계좌번호: 123-45-678901\n본 계약을 증명하기 위하여 서명 후 보\n관한다.\n서명및날인", 1));
+        processor = newProcessor();
+
+        upload();
+
+        String body = "제1조(목적) 본문이다.\n특약사항 1. 흡연을 금지한다.";
+        ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
+        verify(tagging, atLeastOnce()).tag(sent.capture(), anyInt());
+        assertThat(sent.getAllValues()).containsOnly(body);
+        assertThat(stored.maskedText()).contains("부동산의 표시", body, "[계좌번호]", "서명및날인").doesNotContain("678901");
+        verify(clauseService).split(OWNER, ID, body);
     }
 
     @Test
