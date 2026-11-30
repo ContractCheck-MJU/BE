@@ -52,13 +52,21 @@ def read_jsonl(path):
 
 # ---------- 소스: 읽기 ----------
 
+def existing(base, *names):
+    """DATA 저장소가 파일 이름을 영문으로 바꿨다. 새 이름을 먼저 찾고 예전 한글 이름도 받는다."""
+    for name in names:
+        if (base / name).is_file():
+            return base / name
+    raise SystemExit(f"{base}: 파일이 없습니다 {', '.join(names)}")
+
+
 def read_laws(data_dir):
     base = data_dir / "law-embedding" / "data"
-    chunks = read_jsonl(base / "법령_임베딩.jsonl")
-    originals = {d["id"]: d for d in read_jsonl(base / "법령_원문95건.jsonl")}
+    chunks = read_jsonl(existing(base, "law_embeddings.jsonl", "법령_임베딩.jsonl"))
+    originals = {d["id"]: d for d in read_jsonl(existing(base, "law_sources_95.jsonl", "법령_원문95건.jsonl"))}
     matrix = np.asarray([c["embedding"] for c in chunks], dtype=np.float32)
     check_vectors("법령 jsonl", matrix)
-    npy = np.load(base / "법령_벡터.npy")
+    npy = np.load(existing(base, "law_vectors.npy", "법령_벡터.npy"))
     if not np.allclose(npy[np.asarray([c["vector_row"] for c in chunks])], matrix, atol=1e-6):
         raise SystemExit("법령: jsonl 임베딩과 법령_벡터.npy 행이 일치하지 않습니다")
 
