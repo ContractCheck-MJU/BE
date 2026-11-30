@@ -102,6 +102,22 @@ class TaggedTextEditorTest {
     }
 
     @Test
+    @DisplayName("띄어쓰기 태그가 이미 있던 공백을 대신 적혀 와도 그 공백을 지키고 받아들인다")
+    void keepsSpaceReplacedByTag() {
+        assertThat(TaggedTextEditor.apply("계 약 서", "계<ws/>약<ws/>서")).contains("계 약 서");
+        assertThat(TaggedTextEditor.apply("가 나다라", "가<ws/>나<ws/>다라")).contains("가 나 다라");
+        assertThat(TaggedTextEditor.apply("가  나 다", "가<ws/> 나<del> </del>다")).contains("가  나다");
+    }
+
+    @Test
+    @DisplayName("띄어쓰기 태그로 글자나 줄바꿈이 바뀐 것까지 받아들이지는 않는다")
+    void rejectsOtherChangesNextToSpaceTag() {
+        assertThat(TaggedTextEditor.apply("가 나", "가<ws/>다")).isEmpty();
+        assertThat(TaggedTextEditor.apply("가\n나", "가<ws/>나")).isEmpty();
+        assertThat(TaggedTextEditor.apply("17", "17<ws/>일")).isEmpty();
+    }
+
+    @Test
     @DisplayName("글자의 30%를 넘게 지우면 응답을 버린다")
     void rejectsTooMuchDeletion() {
         assertThat(TaggedTextEditor.apply("▒▒▒▒▒바사아자차", "<del>▒▒▒▒▒</del>바사아자차")).isEmpty();

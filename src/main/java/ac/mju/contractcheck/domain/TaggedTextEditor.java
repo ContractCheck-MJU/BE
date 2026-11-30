@@ -37,6 +37,11 @@ public final class TaggedTextEditor {
         return original != null && !original.isBlank() && !ANY_TAG_LIKE.matcher(original).find();
     }
 
+    /** 응답에 삭제·띄어쓰기 태그가 하나라도 있는지. */
+    public static boolean hasTag(String tagged) {
+        return tagged != null && TAG.matcher(tagged).find();
+    }
+
     /**
      * 태그가 달린 응답을 검증해 반영한 글을 돌려준다.
      *
@@ -47,12 +52,12 @@ public final class TaggedTextEditor {
             return Optional.empty();
         }
         String source = normalize(original);
-        String body = normalize(tagged).strip();
+        String core = source.strip();
+        String body = restoreReplacedSpaces(core, normalize(tagged).strip());
         // 태그를 걷어낸 글이 원문과 같은지 먼저 확인한다. 아래의 삭제 판정은 원문의 위치를 그대로 쓴다.
-        if (!TAG.matcher(body).replaceAll("").strip().equals(source.strip())) {
+        if (!TAG.matcher(body).replaceAll("").strip().equals(core)) {
             return Optional.empty();
         }
-        String core = source.strip();
         StringBuilder result = new StringBuilder();
         StringBuilder deletion = null; // <del> 안에 있는 동안만 null이 아니다.
         boolean pendingSpace = false;
@@ -99,6 +104,42 @@ public final class TaggedTextEditor {
         String leading = source.substring(0, source.length() - source.stripLeading().length());
         String trailing = source.substring(source.stripTrailing().length());
         return Optional.of(leading + result.toString().strip() + trailing);
+    }
+
+    /**
+     * 모델이 원문의 공백 자리에 공백 대신 {@code <ws/>}만 적은 경우, 그 공백을 태그 앞에 되살린다. 줄바꿈은 되살리지 않는다.
+     * 글자가 다르면 되살려도 원문과 맞지 않으므로 뒤의 대조에서 버려진다.
+     */
+    private static String restoreReplacedSpaces(String core, String body) {
+        StringBuilder restored = new StringBuilder();
+        int position = 0; // core에서 다음에 읽을 위치
+        int last = 0;
+        Matcher matcher = TAG.matcher(body);
+        while (matcher.find()) {
+            String text = body.substring(last, matcher.start());
+            restored.append(text);
+            position += text.length();
+            if (matcher.group().startsWith("<ws")) {
+                int expected = spacesAt(core, position);
+                int written = spacesAt(TAG.matcher(body.substring(matcher.end())).replaceAll(""), 0);
+                if (expected > written) {
+                    restored.append(core, position, position + expected - written);
+                    position += expected - written;
+                }
+            }
+            restored.append(matcher.group());
+            last = matcher.end();
+        }
+        return restored.append(body.substring(last)).toString();
+    }
+
+    /** {@code from}부터 이어지는 공백·탭의 수. */
+    private static int spacesAt(String text, int from) {
+        int index = from;
+        while (index < text.length() && (text.charAt(index) == ' ' || text.charAt(index) == '\t')) {
+            index++;
+        }
+        return Math.max(0, index - from);
     }
 
     /** {@code text}의 [from, to) 구간을 지워도 낱말·숫자·구조가 그대로인지. */

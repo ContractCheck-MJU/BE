@@ -81,8 +81,10 @@ class ContractCorpusMaskingTest {
     private static String sentToTagging(String masked) {
         StringBuilder sent = new StringBuilder();
         ObjectProvider<TextTaggingClient> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(chunk -> {
-            sent.append(chunk);
+        when(provider.getIfAvailable()).thenReturn((chunk, attempt) -> {
+            if (attempt == 1) {
+                sent.append(chunk);
+            }
             return chunk;
         });
         new OcrTextRefiner(provider).refine(masked);

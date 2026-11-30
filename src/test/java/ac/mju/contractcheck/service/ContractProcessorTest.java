@@ -2,6 +2,7 @@ package ac.mju.contractcheck.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
@@ -128,7 +129,7 @@ class ContractProcessorTest {
     void sendsOnlyMaskedTextToTaggingAndSplitsRefinedText() {
         TextTaggingClient tagging = mock(TextTaggingClient.class);
         when(noTagging.getIfAvailable()).thenReturn(tagging);
-        when(tagging.tag(any())).thenAnswer(call ->
+        when(tagging.tag(any(), anyInt())).thenAnswer(call ->
                 call.<String>getArgument(0).replace("임대인은임차인", "임대인은<ws/>임차인").replace("▒", "<del>▒</del>"));
         when(ocr.extract(any(), any()))
                 .thenReturn(new OcrResult("제1조(목적) 임대인은임차인 홍길동 ▒ 전화 010-1234-5678", 1));
@@ -137,7 +138,7 @@ class ContractProcessorTest {
         upload();
 
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
-        verify(tagging).tag(sent.capture());
+        verify(tagging).tag(sent.capture(), anyInt());
         assertThat(sent.getValue()).contains("[전화번호]").doesNotContain("010-1234", "5678");
         assertThat(stored.maskedText()).startsWith("제1조(목적) 임대인은 임차인").doesNotContain("▒", "5678");
         verify(clauseService).split(OWNER, ID, stored.maskedText());
