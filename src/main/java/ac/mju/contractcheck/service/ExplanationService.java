@@ -145,6 +145,12 @@ public class ExplanationService {
         }
     }
 
+    /** FR-EXP-02 조항별 최근 설명 ID. 화면이 저장된 설명을 다시 찾는 데 쓴다. */
+    @Transactional(readOnly = true)
+    public Map<Long, Long> latestIds(UserId owner, List<Long> clauseIds) {
+        return explanations.latestIdsByClause(clauseIds, owner);
+    }
+
     /**
      * FR-EXP-02 근거 첨부, FR-EXP-03 수정 문구 제안
      * 본인 조항의 설명을 인용과 함께 돌려준다. 없거나 남의 설명이면 404 EXPLANATION_NOT_FOUND다.

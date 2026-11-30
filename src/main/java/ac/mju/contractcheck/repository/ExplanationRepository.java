@@ -5,8 +5,11 @@ import ac.mju.contractcheck.domain.ExplanationCitation;
 import ac.mju.contractcheck.domain.UserId;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
@@ -53,6 +56,15 @@ public class ExplanationRepository implements OwnedDataEraser {
     /** 조항 하나에 지금까지 만든 설명 수. 재생성 제한(TC-EXP-010)에 쓴다. */
     public long countByClause(long clauseId) {
         return explanations.countByClauseId(clauseId);
+    }
+
+    /** 조항별로 가장 최근에 만든 설명의 ID. 설명이 없거나 남의 조항이면 담지 않는다. */
+    public @NonNull Map<Long, Long> latestIdsByClause(@NonNull Collection<Long> clauseIds, UserId owner) {
+        if (clauseIds.isEmpty()) {
+            return Map.of();
+        }
+        return explanations.findLatestIds(clauseIds, owner.value()).stream()
+                .collect(Collectors.toMap(row -> (Long) row[0], row -> (Long) row[1]));
     }
 
     /** 탈퇴 시 소유자의 설명과 인용을 모두 지운다(FR-AUTH-03). 인용을 먼저 지운다. */

@@ -6,9 +6,12 @@ import ac.mju.contractcheck.domain.UserId;
 import ac.mju.contractcheck.dto.analysis.AnalysisResponse;
 import ac.mju.contractcheck.dto.analysis.ClauseResultResponse;
 import ac.mju.contractcheck.global.security.CurrentUser;
+import ac.mju.contractcheck.domain.RiskResult;
 import ac.mju.contractcheck.service.AnalysisService;
+import ac.mju.contractcheck.service.ExplanationService;
 
 import java.util.List;
+import java.util.Map;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 
@@ -29,6 +32,8 @@ public class AnalysisRestController {
     @NonNull
     private final AnalysisService analyses;
     @NonNull
+    private final ExplanationService explanations;
+    @NonNull
     private final CurrentUser currentUser;
 
     /** FR-ANL-01 조항 위험 분류 */
@@ -43,7 +48,11 @@ public class AnalysisRestController {
     public AnalysisResponse get(Authentication authentication, @PathVariable long id) {
         UserId owner = currentUser.userId(authentication);
         Analysis analysis = analyses.get(owner, id);
-        List<ClauseResultResponse> results = analyses.results(owner, id).stream().map(ClauseResultResponse::from).toList();
+        List<RiskResult> found = analyses.results(owner, id);
+        Map<Long, Long> explained = explanations.latestIds(owner, found.stream().map(RiskResult::clauseId).toList());
+        List<ClauseResultResponse> results = found.stream()
+                .map(result -> ClauseResultResponse.from(result, explained.get(result.clauseId())))
+                .toList();
         return new AnalysisResponse(analysis.status().name(), analysis.overallScore(), analysis.summary(), results);
     }
 }

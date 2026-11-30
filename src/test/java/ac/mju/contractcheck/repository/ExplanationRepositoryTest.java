@@ -65,6 +65,21 @@ class ExplanationRepositoryTest {
         assertThat(explanations.countByClause(clauseId)).isEqualTo(2);
     }
 
+    @Test
+    @DisplayName("FR-EXP-02 조항별 최근 설명 ID는 본인 조항만 돌려주고 설명이 없는 조항은 뺀다")
+    void findsLatestIdsByClause() {
+        UserId owner = new UserId(System.nanoTime());
+        long clauseId = clauseOf(owner);
+        long empty = clauseOf(owner);
+        explanations.save(explanation(clauseId, owner, List.of()));
+        long latest = explanations.save(explanation(clauseId, owner, List.of())).id();
+
+        assertThat(explanations.latestIdsByClause(List.of(clauseId, empty), owner))
+                .containsExactly(org.assertj.core.api.Assertions.entry(clauseId, latest));
+        assertThat(explanations.latestIdsByClause(List.of(clauseId), new UserId(owner.value() + 1))).isEmpty();
+        assertThat(explanations.latestIdsByClause(List.of(), owner)).isEmpty();
+    }
+
     private long clauseOf(UserId owner) {
         long contractId = contracts.save(new Contract(
                 0, owner, "계약", "MONTHLY", "contracts/" + owner + "/x", ContractState.SPLIT, "", Instant.now(), null)).id();
