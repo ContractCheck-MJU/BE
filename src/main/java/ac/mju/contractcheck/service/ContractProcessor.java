@@ -32,9 +32,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 지수 백오프로 다시 시도한다(TC-UPL-007·008). 이용권은 분석 단계에서 차감하므로 여기서는 건드리지 않는다.
  * {@code contractcheck.ocr.enabled=false}이면 등록되지 않는다(테스트가 업로드마다 OCR을 돌리지 않도록).
  *
- * <p>OCR 원문은 {@link PiiMaskingService}로 마스킹해 contracts.masked_text에 저장한다(FR-UPL-04). 마스킹에 실패하면 FAILED다.
- * 조항(clauses.text)은 마스킹하지 않은 원문으로 나눠 저장한다. 외부로 나가는 쪽(ClauseRiskService)이 보내기 전에 마스킹한다.
- * 스펙 미정: clauses.text를 마스킹본으로 덮을지 여부.
+ * <p>OCR 원문은 {@link PiiMaskingService}로 마스킹한다(FR-UPL-04). 마스킹에 실패하면 FAILED다.
+ * 마스킹 뒤에는 {@link OcrTextRefiner}가 LLM이 단 삭제·띄어쓰기 태그를 반영한다(LLM이 쓰는 글자는 없다).
+ * 그 결과를 contracts.masked_text에 저장하고 조항(clauses.text)도 이 마스킹본으로 나눠 저장한다. 마스킹 전 원문은 DB에 남기지 않는다.
+ * 외부로 나가는 쪽(ClauseRiskService)은 보내기 전에 한 번 더 마스킹한다.
  * 스펙 미정: OCR 원문(ocr_raw JSONB) 보관 여부와 형식, Upstage에 보내는 원본의 개인정보 처리 방침,
  * 서버가 중간에 죽어 OCR 상태로 남은 계약의 자동 재처리(지금은 StuckJobRecovery가 FAILED로만 정리한다).
  */
@@ -57,6 +58,7 @@ public class ContractProcessor {
     private final ObjectProvider<OcrClient> ocrProvider;
     private final ClauseService clauseService;
     private final PiiMaskingService masking;
+    private final OcrTextRefiner refiner;
     private final TransactionTemplate transaction;
     private final Executor executor;
     private final int maxAttempts;
@@ -68,6 +70,7 @@ public class ContractProcessor {
             @NonNull ObjectProvider<OcrClient> ocrProvider,
             @NonNull ClauseService clauseService,
             @NonNull PiiMaskingService masking,
+            @NonNull OcrTextRefiner refiner,
             @NonNull TransactionTemplate transaction,
             @NonNull @Qualifier("ocrExecutor") Executor executor,
             @Value("${contractcheck.ocr.max-attempts:3}") int maxAttempts,
@@ -77,6 +80,7 @@ public class ContractProcessor {
         this.ocrProvider = ocrProvider;
         this.clauseService = clauseService;
         this.masking = masking;
+        this.refiner = refiner;
         this.transaction = transaction;
         this.executor = executor;
         this.maxAttempts = Math.max(1, maxAttempts);
@@ -119,9 +123,10 @@ public class ContractProcessor {
                 fail(owner, contractId, MESSAGE_NO_TEXT);
                 return;
             }
-            String maskedText = masking.mask(result.text());
+            // 마스킹한 텍스트만 LLM에 보내고, 되돌아온 결과는 한 번 더 마스킹한다(fail-closed). 조항도 이 글로 나눈다.
+            String maskedText = masking.mask(refiner.refine(masking.mask(result.text())));
             transaction.executeWithoutResult(status -> {
-                clauseService.split(owner, contractId, result.text());
+                clauseService.split(owner, contractId, maskedText);
                 contracts.findOwned(contractId, owner).ifPresent(current ->
                         contracts.save(current.withStatus(ContractState.SPLIT, null).withMaskedText(maskedText)));
             });
