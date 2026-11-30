@@ -2,6 +2,7 @@ package ac.mju.contractcheck.service;
 
 import ac.mju.contractcheck.client.LlmClient;
 import ac.mju.contractcheck.domain.Analysis;
+import ac.mju.contractcheck.domain.CitationDocument;
 import ac.mju.contractcheck.domain.Clause;
 import ac.mju.contractcheck.domain.EvidenceHit;
 import ac.mju.contractcheck.domain.Explanation;
@@ -21,6 +22,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 import lombok.NonNull;
@@ -120,6 +122,12 @@ public class ExplanationService {
         log.info("설명 생성 explanationId={} clauseId={} owner={} citations={}",
                 saved.id(), clauseId, owner, saved.citations().size());
         return saved;
+    }
+
+    /** FR-EXP-02 근거 첨부: 설명이 인용한 법령·판례의 내용. 설명의 소유자 확인은 설명을 가져올 때 끝났다. */
+    public Map<Long, CitationDocument> citationDocuments(@NonNull Explanation explanation) {
+        return evidenceRetriever.documents(
+                explanation.citations().stream().map(ExplanationCitation::sourceId).toList());
     }
 
     /**
