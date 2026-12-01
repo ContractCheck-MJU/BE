@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.util.StringUtils;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
@@ -53,15 +54,20 @@ public class StorageConfig {
                 .build();
     }
 
+    /**
+     * 사전서명 URL은 브라우저가 열기 때문에 공개 주소가 있으면 그 주소로 서명한다. 서명에 Host가 들어가
+     * 발급한 뒤에 주소만 바꿀 수 없다. 비어 있으면 앱이 쓰는 저장소 주소를 그대로 쓴다.
+     */
     @Bean(destroyMethod = "close")
     S3Presigner s3Presigner(
             @Value("${contractcheck.storage.endpoint}") String endpoint,
+            @Value("${contractcheck.storage.public-endpoint:}") String publicEndpoint,
             @Value("${contractcheck.storage.region}") String region,
             @Value("${contractcheck.storage.access-key}") String accessKey,
             @Value("${contractcheck.storage.secret-key}") String secretKey,
             @Value("${contractcheck.storage.path-style:true}") boolean pathStyle) {
         return S3Presigner.builder()
-                .endpointOverride(URI.create(endpoint))
+                .endpointOverride(URI.create(StringUtils.hasText(publicEndpoint) ? publicEndpoint.strip() : endpoint))
                 .region(Region.of(region))
                 .credentialsProvider(credentials(accessKey, secretKey))
                 .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(pathStyle).build())
