@@ -19,7 +19,7 @@ main push
 | 리소스 | 종류 | 외부 공개 |
 |---|---|---|
 | PostgreSQL | Database (PostgreSQL, pgvector 이미지) | 안 함 |
-| SeaweedFS | Docker Compose (계약서 원본 S3 호환 저장소) | 안 함 |
+| SeaweedFS | Docker Compose (계약서 원본 S3 호환 저장소) | 원본 읽기 경로만 별도 도메인(HTTPS) |
 | 앱 | Docker Image (`ghcr.io/contractcheck-mju/be:main`) | 도메인(HTTPS) |
 
 ## 0. 서버 확인
@@ -94,7 +94,7 @@ volumes:
 }
 ```
 
-- 도메인과 포트 공개는 하지 않는다. 앱만 내부 네트워크로 접속한다.
+- 앱의 업로드·읽기·삭제는 내부 네트워크로 접속한다. `ports:`로 호스트 포트를 열지 않는다. 브라우저의 원본 열람만 아래 '원본 열람 도메인'으로 연다.
 - 설정에서 **Connect To Predefined Network**를 켠다. 켜야 다른 리소스(앱)가 이 컨테이너에 접속할 수 있다.
 - 배포 후 컨테이너 이름(예: `seaweedfs-<UUID>`)을 확인한다. 앱의 `STORAGE_ENDPOINT`는 `http://<컨테이너 이름>:8333`이다.
 
@@ -108,6 +108,31 @@ weed shell
 s3.bucket.create -name contractcheck
 exit
 ```
+
+### 원본 열람 도메인
+
+`GET /api/v1/contracts/{id}/file-url`이 주는 5분짜리 사전서명 URL은 브라우저가 직접 연다. 컨테이너 이름 주소는 브라우저에서 닿지 않으므로 S3 포트의 원본 읽기 경로만 HTTPS 도메인으로 연다.
+
+1. `files.<도메인>`처럼 API와 다른 호스트 이름의 DNS 레코드를 서버로 향하게 한다.
+2. **Domains** 필드는 비워 둔다. 도메인을 넣으면 모든 메서드와 경로가 열린다. 대신 3단계 Compose의 `seaweedfs` 서비스에 라벨을 넣는다.
+
+```yaml
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.contractcheck-files.rule=Host(`files.<도메인>`) && PathPrefix(`/contractcheck/contracts/`) && (Method(`GET`) || Method(`HEAD`))
+      - traefik.http.routers.contractcheck-files.entrypoints=https
+      - traefik.http.routers.contractcheck-files.tls=true
+      - traefik.http.routers.contractcheck-files.tls.certresolver=letsencrypt
+      - traefik.http.services.contractcheck-files.loadbalancer.server.port=8333
+```
+
+3. 재배포한 뒤 앱 환경 변수 `STORAGE_PUBLIC_ENDPOINT`를 `https://files.<도메인>`으로 넣고 앱을 다시 배포한다. `STORAGE_ENDPOINT`는 바꾸지 않는다.
+
+- 열리는 것은 `GET`·`HEAD`와 `/contractcheck/contracts/` 아래뿐이다. 버킷 이름이 다르면 `PathPrefix`도 바꾼다. 저장소의 다른 포트(master 9333, volume 8080, filer 8888)는 라우터를 만들지 않는다.
+- 서명이 없거나 만료된 요청은 저장소가 거절한다. `s3.json`에 `anonymous` identity를 추가하지 않는다.
+- 발급된 URL을 가진 사람은 만료 전까지 로그인 없이 그 파일을 열 수 있다.
+- URL의 서명에는 호스트 이름이 들어간다. 프록시에서 `Host` 헤더를 바꾸거나 경로를 붙이거나 떼지 않는다(Traefik 기본값은 그대로 전달). `STORAGE_PUBLIC_ENDPOINT`에는 경로를 넣지 않는다.
+- 진입점 이름 `https`, 인증서 리졸버 이름 `letsencrypt`는 Coolify 기본 프록시 설정을 가정한 값이다. 다르면 Coolify가 앱에 만든 라벨(**Show Deployable Compose** 또는 앱 컨테이너의 라벨)과 맞춘다.
 
 ## 4. 앱
 
@@ -134,6 +159,7 @@ HTTPS는 필수다. 세션 쿠키(`SESSION`)에 `Secure`가 붙어 http에서는
 | `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` | 네이버 개발자 센터 앱 키 |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google Cloud OAuth 클라이언트 |
 | `STORAGE_ENDPOINT` | 3단계의 `http://<컨테이너 이름>:8333` |
+| `STORAGE_PUBLIC_ENDPOINT` | 3단계 원본 열람 도메인 `https://files.<도메인>`(경로 없이). 원본 열람 URL만 이 주소로 발급한다. 비우면 `STORAGE_ENDPOINT`로 발급해 브라우저에서 열리지 않는다 |
 | `STORAGE_REGION` | `us-east-1` |
 | `STORAGE_BUCKET` | `contractcheck` |
 | `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | 3단계 `s3.json`의 키 |
@@ -197,6 +223,8 @@ CD의 `deploy` 잡은 GitHub Environment `production`을 쓴다. 첫 실행 때 
    - `dev` 프로필이면 `https://<API 도메인>/swagger-ui.html`
    - `https://<API 도메인>/oauth2/authorization/kakao`로 로그인 후 `FRONTEND_BASE_URL`로 돌아오는지
    - 계약서 업로드(`POST /api/v1/contracts`)가 성공하는지
+   - `GET /api/v1/contracts/{id}/file-url`의 URL이 브라우저에서 원본을 여는지
+   - `https://files.<도메인>/contractcheck/contracts/test`를 서명 없이 열면 거절(`AccessDenied`)되는지
 
 ## 롤백
 
@@ -219,6 +247,10 @@ DB 마이그레이션은 롤백되지 않는다. 새 Flyway 버전이 적용된 
 | Flyway가 `vector` 확장에서 실패 | DB 이미지가 `pgvector/pgvector:pg16`인지 |
 | 업로드가 저장소 접속 오류로 실패 | SeaweedFS의 Connect To Predefined Network, `STORAGE_ENDPOINT` 컨테이너 이름·포트 |
 | 업로드가 버킷 없음으로 실패 | 3단계 버킷 생성 |
+| 원본 열람 URL의 호스트가 컨테이너 이름 | 앱의 `STORAGE_PUBLIC_ENDPOINT`와 재배포 |
+| 원본 열람이 404 (`page not found`) | 3단계 라벨의 `Host`·`PathPrefix`가 URL과 같은지 |
+| 원본 열람이 `SignatureDoesNotMatch` | `STORAGE_PUBLIC_ENDPOINT`가 실제 접속 주소와 같은지, 프록시가 `Host`나 경로를 바꾸지 않는지 |
+| 원본 열람이 504 | 라벨에 `traefik.docker.network=coolify`를 추가 |
 | 소셜 로그인이 redirect URI 오류 | 5단계 콜백 주소가 API 도메인·https와 정확히 같은지 |
 | 로그인 후 바로 로그아웃 상태 | 도메인이 https인지 (`SESSION` 쿠키 `Secure`) |
 | Health check 실패로 재시작 반복 | Start Period를 늘리고 Coolify 로그에서 기동 오류 확인 |

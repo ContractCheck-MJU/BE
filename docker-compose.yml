@@ -72,6 +72,8 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-unset}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-unset}
       STORAGE_ENDPOINT: http://seaweedfs:9000
+      # 브라우저는 컨테이너 이름을 풀 수 없어 원본 열람 URL은 호스트에 연 포트로 발급한다.
+      STORAGE_PUBLIC_ENDPOINT: ${STORAGE_PUBLIC_ENDPOINT:-http://localhost:9000}
       STORAGE_REGION: ${STORAGE_REGION:-us-east-1}
       STORAGE_BUCKET: ${STORAGE_BUCKET:-contractcheck}
       STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-unset}

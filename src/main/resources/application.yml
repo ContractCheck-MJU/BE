@@ -81,6 +81,8 @@ contractcheck:
   # 버킷은 미리 만들어 둔다. 서버 측 암호화(SSE-S3)를 지원하지 않는 저장소면 STORAGE_SSE=false로 끈다.
   storage:
     endpoint: ${STORAGE_ENDPOINT:http://localhost:9000}
+    # 브라우저에 주는 원본 열람 URL(사전서명)의 주소. 앱이 내부 주소로 저장소를 부를 때 지정하고, 비우면 endpoint를 쓴다.
+    public-endpoint: ${STORAGE_PUBLIC_ENDPOINT:}
     region: ${STORAGE_REGION:us-east-1}
     bucket: ${STORAGE_BUCKET:contractcheck}
     access-key: ${STORAGE_ACCESS_KEY:unset}
